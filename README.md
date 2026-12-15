@@ -1,0 +1,113 @@
+![Gosling](docs/images/banner.png)
+
+# Gosling
+
+A Swift package for WHOOP 5.0 and MG straps. It connects over Bluetooth, reads the strap's history and live
+streams, and lets you build and test all of it without owning a strap.
+
+Every decoded field says in its doc comment what backs it up: bytes from a real capture, statistics across
+captures, or agreement with another open client. Link timings were measured on a real strap. Anything not
+pinned down yet is listed in [UNKNOWNS.md](UNKNOWNS.md).
+
+Building an app on it, or changing the package? Read [AGENTS.md](AGENTS.md) first. Coming from another
+client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
+
+![How Gosling fits between the strap and your app](docs/images/how-it-fits.png)
+
+## What's in it
+
+Version 0.3.0. Everything below exists and has tests.
+
+- **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
+  The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
+  failed) gives your UI something to show, and `onPhase` reports every change.
+- **Background use.** Create the strap with `Strap(restoreIdentifier:)` and iOS hands it back when it
+  relaunches your app in the background, so an overnight link survives the app being closed. See the
+  Background use article.
+- **`HistorySync`** runs the whole history download for you, acks included. `abort()` is safe: anything
+  not acked stays on the strap. `stopAfterRecords` splits a backlog of up to about 20 days into smaller
+  syncs that pick up where the last one stopped.
+- **Live heart rate.** `RealtimeSample` reads the strap's BPM pushes. `Strap.armRawStream()` turns on the
+  raw IMU and ECG stream. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
+- **Live steps.** `Strap.toggleLiveSteps(on:)` turns on the step stream on firmware 50.44, and
+  `LiveStepsSample` reads its once-a-second packets. The firmware switches it off after 12 hours.
+- **`Haptics` and `Alarm`** buzz the strap and arm, run or cancel its alarm. `AlarmBuzz` picks the effects,
+  repeats and a crescendo.
+- **`LinkEtiquette`** holds the link's measured limits as constants: the 30-second reconnect cooldown,
+  MTU 247 and the strap's three sleep states.
+- **`EventPacket`** reads the strap's own pushes: errors, battery level, on and off the wrist, and the
+  10-minute data tick, among others. The codes are documented in `Event.swift`.
+- **`DataPacket`** is one second of wear in one of two shapes: `HistoricalRecord`, the 124-byte record with
+  heart rate, RR intervals, motion, temperatures and sleep state, or `RealtimeRecord`, the rarer 88-byte
+  24 Hz optical burst.
+- **`Frame` and `FrameAccumulator`** do the wire format: both checksums, routing and the 4-byte alignment
+  the strap insists on. The accumulator puts split notifications back together (a raw ECG frame is about
+  1,244 bytes, far past the 247-byte MTU).
+- **`Fixture` and `Simulator`** replay recorded sessions the way a live strap would, including the
+  30-second pause after a reboot, with no Bluetooth involved. Fixtures cover a hello, a link drop and
+  reconnect, a locked strap's hello, live steps, newer record types, and synthetic overnight and ECG data.
+- **`StrapError`** names what goes wrong: a dead link, a silent strap, a write that never landed, the
+  strap's short console window, an alignment rejection.
+- **Examples.** `HelloGosling` is a small iOS app that scans, connects, shows the hello, syncs history and
+  buzzes the strap. `ReferenceIntegration` is a single-file adapter worth copying: one object owns the
+  strap and folds every callback into one published state.
+
+![A debug session with the strap: its IMU menu, and a haptic sequence firing](docs/images/console-session.png)
+
+## Compatibility
+
+- **Tested on one strap and one firmware**, a WHOOP 5.0 / MG on 50.44.1.0. Other firmware versions use the same
+  wire layout as far as I can tell, but nothing tests them.
+- **Locked straps refuse streams.** A locked strap answers the hello and then refuses history and live
+  streams. Gosling doesn't unlock straps or change firmware. The lock state is in `Hello.lock`, so your
+  app can tell the wearer.
+- **WHOOP 5.0 and MG only.** The WHOOP 4.0 speaks a different protocol and isn't supported.
+
+## Quick start
+
+From nothing to live heart rate:
+
+```swift
+import Gosling
+
+// With a strap: scan, connect, the hello runs by itself, then turn on live heart rate.
+let strap = Strap()
+strap.onHello = { hello in
+    print(hello.serial, hello.firmware)
+    strap.armRealtimeHR()
+}
+strap.onHeartRate = { bpm, rr in print(bpm) }   // about once a second
+
+let browser = StrapBrowser()
+browser.onStrapFound = { device in
+    browser.stop()
+    strap.connect(to: device.identifier)
+}
+browser.start()
+
+// Without one: replay a recorded session. No Bluetooth, same events.
+let fixture = try Fixture.bundled("hello-session-20261213")
+for await event in Simulator(fixture: fixture).replay() {
+    print(event.direction, event.frame ?? event.text ?? "")
+}
+```
+
+## What's next
+
+The open questions all need a strap: which axis is which in the raw motion data, what the raw stream's
+third metadata field means, an 88-byte real-time frame in the wild, and an ECG capture with good skin
+contact. Each one closes an entry in [UNKNOWNS.md](UNKNOWNS.md).
+
+Not planned: WHOOP 4.0 support, health scoring (that's your app's job) and running off the main thread (hop
+yourself).
+
+## Not affiliated
+
+Gosling is an independent project. It isn't made, endorsed or supported by WHOOP, and "WHOOP" is
+their trademark, used here only to say which straps Gosling works with. It talks to a strap you own, over
+Bluetooth, and doesn't touch their app, servers or account.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE). Free for personal use, research, open-source projects and free
+apps that make no money. Paid or commercial products need a separate license: ask @59n on GitHub.

@@ -1,0 +1,389 @@
+import Foundation
+
+/// One second of banked wear: the 124-byte historical record (frame type
+/// 0x2F, marker 0x12), fully decoded.
+///
+/// # What this is
+///
+/// The strap's diary entry for one second. Roughly 86,400 of these a day,
+/// held in circular flash for ~20 days, handed to the app in bursts during
+/// a ``HistorySync``. Every field below is attested by captures (11,656
+/// historical records on Dec 14 2026, plus the Dec 15 overnight and
+/// controlled tests); each field's doc comment gives the measurement.
+///
+/// # What is NOT here
+///
+/// The bytes with no attested meaning: the head flags (@19..21), the
+/// cardiac/status block (@33..40), the three status words (@75..80), the
+/// SpO2 candidate (@82), the marker-and-optical tail (@104..119) and the
+/// two unknown words (@57..62). They ship raw as ``undecodedTail`` plus
+/// the named raw words below, so nothing is hidden and nothing is
+/// invented. See UNKNOWNS.md.
+public struct HistoricalRecord: Equatable, Sendable {
+    // MARK: - Nested types
+
+    /// The motion class the strap assigned to this second.
+    ///
+    /// Attested: the Dec 14 captures carry only 0 (4,825 records) and 1
+    /// (60 walk records). `running` (2) is assumed from the pattern and
+    /// never observed in our captures.
+    public enum Activity: UInt8, Equatable, Sendable {
+        /// Not moving.
+        case still = 0
+        /// Walking.
+        case walking = 1
+        /// Running. Assumed, never captured.
+        case running = 2
+    }
+
+    /// The gravity vector: three little-endian float32s, in g.
+    ///
+    /// Attested: 99.4% of the Dec 14 captures' records sum to ~1 g across
+    /// the three little-endian floats at offsets 45, 49 and 53, as a
+    /// stationary wrist must. (Big-endian floats at @48/@52/@56 read
+    /// plausible only 28% of the time, so the captures settle it: LE at
+    /// 45/49/53.)
+    ///
+    /// Axis order: all three axes are named by the Dec 15 placement
+    /// test (test strap, left wrist, each pose held still and read
+    /// out of fresh still records). The frame is right-handed
+    /// (x cross y = z), as the readings confirm:
+    /// - `x` (offset 45) runs fore-aft, positive toward the fingers.
+    ///   Attested: forearm hung vertically, fingers at the floor, still
+    ///   records carry x = +0.94 g.
+    /// - `y` (offset 49) runs left-right, positive toward the thumb.
+    ///   Attested: thumb pointed at the ceiling, still records carry
+    ///   y = +0.99 g.
+    /// - `z` (offset 53) is the strap-face normal, positive toward the
+    ///   skin side. Attested by the flip test: worn sensors-down,
+    ///   still records carry z = +0.696 g (norm 1.006); the same wrist
+    ///   flipped sensors-up carries z = -0.936 g in 96/96 still records
+    ///   (norm 0.998).
+    ///
+    /// The test ran on the left hand. Wearer testimony: the clasp
+    /// always closes to the inside, so the strap mounts flipped per
+    /// hand, and it does not matter which hand carries it; the frame
+    /// above is the pod's, as mounted.
+    public struct Gravity: Equatable, Sendable {
+        /// Fore-aft axis, in g, positive toward the fingers
+        /// (attested Dec 15: +0.94 with the forearm hung, fingers down).
+        public let x: Float
+        /// Left-right axis, in g, positive toward the thumb
+        /// (attested Dec 15: +0.99 with the thumb at the ceiling).
+        public let y: Float
+        /// Strap-face normal, in g, positive toward the skin side
+        /// (flip-tested Dec 15: +0.70 worn sensors-down, -0.94 worn
+        /// sensors-up).
+        public let z: Float
+    }
+
+    /// The strap's wear and sleep state, packed into one byte (frame
+    /// offset 81):
+    ///
+    /// ```
+    /// bits 4-5  sleep stage   (0 awake, 1 still, 2 asleep, 3 up)
+    /// bits 2-3  wake quality  (raw, meaning unpinned)
+    /// bits 0-1  on-wrist      (0..3, raw)
+    /// ```
+    ///
+    /// The Dec 15 overnight capture attested all four against a written-down lights-out:
+    /// awake/still alternate while the wearer is in bed awake (03:32 to
+    /// 05:28), the strap flips to `asleep` nine minutes after lights-out
+    /// and holds it for the whole ~4-hour night (16,286 records), and a
+    /// 14-minute `up` blip at 09:31...09:45 matches a restless stretch.
+    public struct SleepState: Equatable, Sendable {
+        /// What the strap decided about this second. All four values are now observed in captures and
+        /// match the wearer's written-down schedule (Dec 15 overnight).
+        public enum Stage: UInt8, Equatable, Sendable {
+            /// Awake.
+            case awake = 0
+            /// Awake but still (the strap's pre-sleep state).
+            case still = 1
+            /// Asleep. Observed from 05:37 on the Dec 15 overnight wear
+            /// (lights-out 05:28), held for the whole night.
+            case asleep = 2
+            /// Up (out of bed / restless). Observed as a 14-minute blip
+            /// at 09:31...09:45 on the Dec 15 overnight wear.
+            case up = 3
+        }
+
+        /// The sleep stage, or nil when bits 4-5 hold a value outside
+        /// 0...3 (never observed; the enum leaves the door open).
+        public let stage: Stage?
+
+        /// Bits 0-1: the on-wrist state, raw 0...3; the capture carries
+        /// only 0 and 1.
+        public let onWrist: UInt8
+
+        /// Bits 2-3: wake quality, raw. Meaning unpinned (nobody has
+        /// measured what scales it).
+        public let wakeQuality: UInt8
+    }
+
+    // MARK: - Attested fields
+
+    /// The strap's monotonic lifetime record counter, u32 LE at frame
+    /// offset 11. Advances +1 per record, independent of the clock (it
+    /// keeps counting across gaps). Attested: +1 per record across every
+    /// capture.
+    public let recordIndex: UInt32
+
+    /// When this second happened: unix seconds, u32 LE at frame offset 15.
+    /// Attested: every capture's timestamps land in plausible wall-clock
+    /// range.
+    public let unixTime: UInt32
+
+    /// The heart rate the strap measured this second, in BPM: the raw
+    /// byte at frame offset 22. Nil when the byte is 0 (no beat detected
+    /// that second, ~58% of night records).
+    ///
+    /// @22 is not an SpO2 byte: across all Dec 14 captures @22 spans 0...133 with night
+    /// values 59...67 and afternoon values 57...64, never entering the
+    /// 90...99 SpO2 band. It is the HR byte, and it agrees with the
+    /// duplicate at @37 in 98.89% of records. The SpO2 byte lives at @82
+    /// (see ``sleepSpO2``).
+    public let heartRate: UInt8?
+
+    /// RR intervals in milliseconds, LE u16 each, starting at frame
+    /// offset 24: this record's ``rrIntervalCount`` beats. The classic
+    /// HRV input. Attested: count at offset 23, intervals from offset 24;
+    /// the captures carry 333...1998 ms values, all four
+    /// slots valid whenever the count covers them (RR2 499/499 in
+    /// range, RR3 22/22, RR4 2/2). Count reached 4 on this strap; older
+    /// decoders that read only two intervals drop the last two.
+    public let rrIntervals: [UInt16]
+
+    /// The RR count byte itself (frame offset 23, 0...4). Redundant with
+    /// ``rrIntervals``; kept because the strap's raw count is testimony
+    /// and an integrator auditing the wire wants it verbatim.
+    public let rrIntervalCount: UInt8
+
+    /// Motion intensity: a little-endian float32 at frame offset 41.
+    /// Attested: in the Dec 14 captures it
+    /// separates walking records (mean 0.786, n=524) from still ones
+    /// (mean 0.068), range 0.0038...12.63. Its exact unit (g? a
+    /// dimensionless energy?) is unpinned; what is pinned is that it is
+    /// a float the strap computes per second and that it tracks motion.
+    /// The Dec 15 link-down wear adds that swings spike it (max 6.34
+    /// through one arm swing) while the quiet stretch of the same walk
+    /// averages 0.13, so a per-second reader sees the swing, not a
+    /// smoothed step rate.
+    public let motionIntensity: Float
+
+    /// The gravity vector, three LE float32s at frame offsets 45, 49 and
+    /// 53. Attested by 99.4% of capture records summing to ~1 g.
+    ///
+    /// The ~1 g norm only holds on a still wrist. The Dec 15 link-down
+    /// wear (walking with the arm swinging, link off) measured norms of
+    /// 0.398...1.313 g: during fast swings the strap's estimate carries
+    /// the linear acceleration too, so an integrator should read the
+    /// vector for orientation only while records are still
+    /// (``motionIntensity`` near zero), and treat swung records'
+    /// gravity as mixed.
+    public let gravity: Gravity
+
+    /// The motion class the strap assigned: 0 still, 1 walking, 2
+    /// running. Nil when the byte holds something else (never observed).
+    public let activity: Activity?
+
+    /// First auxiliary temperature, degrees Celsius: signed i16 at frame
+    /// offset 69, divided by 10. Attested: the captures' values
+    /// (22.6...37.6 °C) correlate with the skin temperature at 0.935.
+    /// Which sensor feeds it is unpinned.
+    public let temperatureAuxiliary1: Float
+
+    /// Second auxiliary temperature, degrees Celsius: signed i16 at
+    /// frame offset 71, divided by 10. Same attestation as
+    /// ``temperatureAuxiliary1`` (correlation with skin temp 0.947).
+    public let temperatureAuxiliary2: Float
+
+    /// Skin temperature, degrees Celsius: u16 at frame offset 73,
+    /// divided by 100. Attested: the captures span 22.4...36.3 °C (~30.6 worn, ~22.5 in
+    /// ambient air).
+    public let skinTemperature: Float
+
+    /// The wear and sleep state byte (frame offset 81), unpacked. See
+    /// ``SleepState`` for the attestation of the packing.
+    public let sleepState: SleepState
+
+    // MARK: - Named raw fields
+
+    /// A u16 LE word at frame offsets 57-58, raw. The captures span 0...727 and are NOT monotonic across a walk, so it
+    /// is not a step counter. Meaning unpinned.
+    public let unknownWord57: UInt16
+
+    /// A u16 LE word at frame offsets 59-60, raw. Capture values cluster
+    /// per session (121, 184, 166...) and look cadence-ish, but nothing
+    /// pins them.
+    public let unknownWord59: UInt16
+
+    /// Cardiac flags byte (frame offset 33), raw. No capture value has been tied to a meaning yet.
+    /// One measured regularity: its low bit tracks motion. On the Dec 15
+    /// overnight wear, records with the bit clear average 0.01 motion
+    /// units while bit-set records average 0.15...0.58 (the split holds
+    /// for 91.5% of records at the 0.05 threshold). The high bits
+    /// (0/32/64/96/128/160/224 observed) stay unnamed.
+    public let cardiacFlags: UInt8
+
+    /// HR quality flags byte (frame offset 36), raw. Bit 7 is set in 0 of
+    /// 11,656 records, so gosling ships the byte verbatim and claims
+    /// nothing.
+    public let hrQualityFlags: UInt8
+
+    /// The heart-rate byte's duplicate at frame offset 37. Identical to
+    /// @22 in 98.89% of the Dec 14 capture records; the strap writes the
+    /// same measurement twice. Kept because the disagreements are
+    /// information and auditors want both. The Dec 15 overnight wear
+    /// (24,592 records with a beat) measured the relationship: identical
+    /// in 64%, off by 1...2 in most of the rest (corr 0.875), and the
+    /// large gaps (@22 = 67...70 with @37 = 0) all sit in awake records,
+    /// consistent with the second write lagging the estimator's fill.
+    public let heartRateAlt: UInt8
+
+    /// The SpO2 byte (frame offset 82), raw. The Dec 14 captures held it at
+    /// constant 0 (those nights never reached the sleep state that
+    /// measures it). See ``sleepSpO2`` for the decoded view.
+    public let spo2Candidate: UInt8
+
+    /// The blood-oxygen percentage the strap measured this second: the
+    /// @82 byte when the estimator is running, nil while it is not
+    /// (0 = no measurement this second).
+    ///
+    /// Attested by the Dec 15 overnight wear (24,623 records, wearer's
+    /// lights-out written down at 05:28): every nonzero reading falls
+    /// inside the sleep window, zero while awake, arriving as bursts of
+    /// exactly 30 consecutive records at a steady 20-minute cadence
+    /// (05:57, 06:17, 06:37 ...). Each burst opens with the estimator
+    /// converging (20, 132, 128, 4 ... values outside 85...100 appear
+    /// in the first seconds) and settles on a plausible reading
+    /// (88...100, mostly 98...100) by the burst's tail. So a single
+    /// record's byte is only trustworthy once the burst has settled;
+    /// an integrator wanting one number per window should read the
+    /// tail, not the head.
+    public var sleepSpO2: UInt8? {
+        spo2Candidate == 0 ? nil : spo2Candidate
+    }
+
+    /// The optical baseline pair (frame offsets 106-107): the two u8
+    /// channels of the optical front end's DC baseline. Capture values run to 0xFF per channel
+    /// (255 = the strap's no-reading), so both bytes ship verbatim.
+    public let opticalBaseline: OpticalPair
+
+    /// The optical amplitude pair (frame offsets 108-109): the two u8
+    /// channels of the optical signal's AC amplitude. Both bytes carry
+    /// the value 128 together in 4,955 records, a "no amplitude
+    /// measured" sentinel: it predicts `rrCount == 0` at a 4x lift in the captures.
+    public let opticalAmplitude: OpticalPair
+
+    /// Two u8 optical channels that travel together (baseline or
+    /// amplitude). Raw bytes; see the pair's own doc for attestation.
+    public struct OpticalPair: Equatable, Sendable {
+        /// First channel, raw.
+        public let first: UInt8
+        /// Second channel, raw.
+        public let second: UInt8
+    }
+
+    /// The trailing float at frame offsets 113-116: LE float32. Purpose
+    /// unknown, but it now carries measurements: over the Dec 15
+    /// overnight wear (16,286 asleep records) it runs -5.286...-1.892,
+    /// mean -5.116, and it climbs with heart rate almost linearly
+    /// (corr(r, HR) = 0.62; binned, HR 52 rides -5.25 while HR 65 rides
+    /// -4.5, about 0.02 per BPM) and, more weakly, with motion
+    /// (corr = 0.33). Skin temp and aux temps barely correlate (|r| <
+    /// 0.12), so it is not a temperature. The HR slope is suggestive of
+    /// a log-scale rate (e^trail spans 0.006...0.15), but no formula
+    /// fits, so it ships raw: zero stays indistinguishable from
+    /// "unset".
+    public let trailingFloat: Float
+
+    // MARK: - The rest, raw
+
+    /// Every byte of this record with no attested meaning, in frame
+    /// order: the head flags (@19..21), the cardiac/status block
+    /// (@33..40), the three status words (@75..80), the SpO2 candidate
+    /// (@82), the unknown words (@57..62), and the whole tail
+    /// (@83..119: zero padding, the constant 0x01 marker at @104, the
+    /// optical pairs, the trailing float).
+    ///
+    /// Exposed raw so an integrator can inspect (or decode ahead of
+    /// gosling) without reaching into ``Frame/raw``. What fills it in is
+    /// in UNKNOWNS.md.
+    public let undecodedTail: [UInt8]
+
+    // MARK: - Parsing
+
+    /// Parses a 124-byte historical record (0x2F / 0x12) from a frame.
+    /// Returns nil when the marker is not 0x12 or the frame is short.
+    public init?(frame: Frame) {
+        let bytes = frame.raw
+        guard bytes.count >= 10, bytes[8] == 0x2F, bytes[9] == 0x12 else { return nil }
+        guard bytes.count >= 19 else { return nil }           // through the timestamp
+        self.recordIndex = Frame.le32(bytes, 11)
+        self.unixTime = Frame.le32(bytes, 15)
+
+        guard bytes.count >= 124 else { return nil }
+        self.heartRate = bytes[22] == 0 ? nil : bytes[22]
+        let count = Int(bytes[23])
+        self.rrIntervalCount = bytes[23]
+        var rrs: [UInt16] = []
+        for i in 0..<min(count, 4) {
+            rrs.append(Frame.le16(bytes, 24 + i * 2))
+        }
+        self.rrIntervals = rrs
+
+        self.motionIntensity = Float(bitPattern: Frame.le32(bytes, 41))
+        self.gravity = Gravity(
+            x: Float(bitPattern: Frame.le32(bytes, 45)),
+            y: Float(bitPattern: Frame.le32(bytes, 49)),
+            z: Float(bitPattern: Frame.le32(bytes, 53)))
+        self.activity = Activity(rawValue: bytes[63])
+
+        self.temperatureAuxiliary1 = Float(Int16(bitPattern: Frame.le16(bytes, 69))) / 10
+        self.temperatureAuxiliary2 = Float(Int16(bitPattern: Frame.le16(bytes, 71))) / 10
+        self.skinTemperature = Float(Frame.le16(bytes, 73)) / 100
+
+        let packed = bytes[81]
+        self.sleepState = SleepState(
+            stage: SleepState.Stage(rawValue: (packed >> 4) & 0x03),
+            onWrist: packed & 0x03,
+            wakeQuality: (packed >> 2) & 0x03)
+
+        self.unknownWord57 = Frame.le16(bytes, 57)
+        self.unknownWord59 = Frame.le16(bytes, 59)
+        self.cardiacFlags = bytes[33]
+        self.hrQualityFlags = bytes[36]
+        self.heartRateAlt = bytes[37]
+        self.spo2Candidate = bytes[82]
+        self.opticalBaseline = OpticalPair(first: bytes[106], second: bytes[107])
+        self.opticalAmplitude = OpticalPair(first: bytes[108], second: bytes[109])
+        self.trailingFloat = Float(bitPattern: Frame.le32(bytes, 113))
+
+        // Frame order, contiguous runs only. Everything the named fields
+        // above do not cover.
+        var tail: [UInt8] = []
+        tail += Array(bytes[19..<22])     // head flags
+        tail += Array(bytes[33..<41])     // cardiac + status block
+        tail += Array(bytes[57..<63])     // unknown words 57/59 + @61
+        tail += Array(bytes[75..<83])     // status words + SpO2 candidate
+        tail += Array(bytes[83..<120])    // padding, marker, optical, trailing float
+        self.undecodedTail = tail
+    }
+
+    // MARK: - Conveniences
+
+    /// When this second happened, as a `Date`, for humans.
+    public var date: Date {
+        Date(timeIntervalSince1970: TimeInterval(unixTime))
+    }
+
+    /// Heart rate derived from the first RR interval: 60000 / RR1.
+    ///
+    /// The strap also stores the direct BPM byte (``heartRate``); the two
+    /// agree when both are present. This one survives records where the
+    /// HR byte read 0 but an RR interval exists, and it is the number
+    /// HRV work wants anyway (it comes from the same interval).
+    public var heartRateFromIntervals: Double? {
+        rrIntervals.first.map { 60000.0 / Double($0) }
+    }
+}

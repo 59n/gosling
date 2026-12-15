@@ -1,0 +1,24 @@
+{
+  "session": "synthetic twin of the Dec 14 night capture",
+  "strap": {
+    "serial": "0000000000",
+    "firmware": "50.44.1.0",
+    "batteryPercent": null,
+    "locked": false
+  },
+  "synthetic": true,
+  "events": [
+    {
+      "direction": "rx",
+      "cmd": "0x2f",
+      "frame": "aa 01 74 00 01 00 3f b1 2f 12 82 74 04 1a 01 4d 0b 20 6b 00 00 00 3a 02 03 04 f0 03 00 00 00 00 00 00 00 00 00 3a 00 00 00 96 43 0b 3c 68 91 6d bd c5 20 80 3f 87 16 d9 3d 00 00 00 00 00 00 00 00 00 00 00 00 4c 01 4c 01 e9 0c 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 39 81 45 41",
+      "note": "night record WITH heartbeats: HR 58 (duplicated @37), RR 1027/1008 ms, gravity ~1.0 g, aux temps 33.2 C, skin temp 33.05 C, sleep byte 0x01 (awake, on-wrist)."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x2f",
+      "frame": "aa 01 74 00 01 00 3f b1 2f 12 82 75 04 1a 01 4e 0b 20 6b 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 96 43 0b 3c 68 91 6d bd c5 20 80 3f 87 16 d9 3d 00 00 00 00 00 00 00 00 00 00 00 00 4c 01 4c 01 e9 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ec 3d 61 7d",
+      "note": "no-beat record: HR byte 0 and RR count 0 decode to nil heart rate, sleep byte 0x00 says off-wrist."
+    }
+  ]
+}

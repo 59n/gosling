@@ -1,0 +1,73 @@
+{
+  "session": "2026-12-15 12:56 +0000, test strap, LEFT wrist: the Live Steps live test. 0xA0 01 arms the 1 Hz 0x29 stream (90 packets in 90 s, counter 0..89); the wearer walked mid-test and the step count moved 8 -> 27; 0xA0 00 stops it.",
+  "strap": {
+    "serial": "0000000000",
+    "firmware": "50.44.1.0",
+    "batteryPercent": null,
+    "locked": false
+  },
+  "events": [
+    {
+      "direction": "tx",
+      "cmd": "0xa0",
+      "frame": "aa 01 08 00 00 01 e6 71 23 01 a0 01 84 39 01 4b",
+      "note": "TOGGLE_REALTIME_STEPS on: the exact command bytes the live test sent (payload 0x01, no revision byte). Any other payload value, or an empty payload, fails."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x24",
+      "frame": "aa 01 0c 00 01 00 27 11 24 02 a0 01 01 00 00 00 d7 fd 41 13",
+      "note": "reply to 0xA0 on: result byte 0x01. The console simultaneously logs 'Live Steps Data On' / 'SENSORS: Realtime Live Steps enabled'."
+    },
+    {
+      "direction": "console",
+      "cmd": null,
+      "frame": null,
+      "text": "Q08,230, 277549: BLE_CMD: Live Steps Data On\nQ08,230, 277549: SENSORS: Realtime Live Steps enabled\n",
+      "note": "the console's own narration of the arm, one second after the 0xA0 write."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x29",
+      "frame": "aa 01 1c 00 01 00 23 d1 29 01 00 00 00 00 da 2a 21 6b ae 47 08 00 01 00 00 00 00 00 00 00 00 00 ba 24 22 28",
+      "note": "first 0x29 packet, 12:56:12: counter 0, ts 1797335770, step count 8, status 0x01. The stream runs at EXACTLY 1 Hz; the u16 at @18 is constant 18350 in all 90 packets (meaning unpinned, rides in undecodedTail)."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x29",
+      "frame": "aa 01 1c 00 01 00 23 d1 29 01 16 00 00 00 f0 2a 21 6b ae 47 0f 00 01 00 00 00 00 00 00 00 00 00 4b a0 7f c8",
+      "note": "12:56:34, counter 22: step count 15. The wearer started walking; the count is REAL and moves (the IMU pedometer value rebroadcast at 1 Hz, not event-driven)."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x29",
+      "frame": "aa 01 1c 00 01 00 23 d1 29 01 2d 00 00 00 07 2b 21 6b ae 47 1b 00 01 00 00 00 00 00 00 00 00 00 e4 96 b9 67",
+      "note": "12:56:57, counter 45 (the middle of the 90-packet run): step count 27 while walking."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x29",
+      "frame": "aa 01 1c 00 01 00 23 d1 29 01 59 00 00 00 33 2b 21 6b ae 47 1b 00 01 00 00 00 00 00 00 00 00 00 8f cd 73 a8",
+      "note": "12:57:41, counter 89 (the last packet): step count 27. 90 packets in 90 s, counter 0..89, exactly 1 Hz throughout."
+    },
+    {
+      "direction": "tx",
+      "cmd": "0xa0",
+      "frame": "aa 01 08 00 00 01 e6 71 23 02 a0 00 4b b7 40 3e",
+      "note": "TOGGLE_REALTIME_STEPS off (payload 0x00), 12:57:42."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x24",
+      "frame": "aa 01 0c 00 01 00 27 11 24 03 a0 02 01 00 00 00 b3 8c 96 f2",
+      "note": "reply to 0xA0 off: result byte 0x02. The stream stopped within a second; the console logs 'Live Steps Data Off' / 'Realtime Live Steps disabled'."
+    },
+    {
+      "direction": "console",
+      "cmd": null,
+      "frame": null,
+      "text": "Q08,230, 367610: BLE_CMD: Command Set Live Steps\nQ08,230, 367619: BLE_CMD: Live Steps Data Off\nQ08,230, 367619: SENSORS: Realtime Live Steps disabled\n",
+      "note": "the console's narration of the stop, 90 s after the arm."
+    }
+  ]
+}

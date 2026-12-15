@@ -1,0 +1,232 @@
+import XCTest
+@testable import Gosling
+
+/// The offload session, driven frame by frame without a strap: the ritual
+/// bytes out, every event in order, the ack walking the bursts, and the three
+/// ways a session ends (complete, abort, dropped link).
+@MainActor
+final class HistorySyncTests: XCTestCase {
+    /// Builds a strap->app push frame with correct CRCs, the way the strap
+    /// sends it (same helper shape as HistoryTests/DataPacketTests).
+    private func makeFrame(payload: [UInt8]) -> Frame {
+        var padded = payload
+        let pad = (4 - payload.count % 4) % 4
+        padded += repeatElement(0x00, count: pad)
+        var bytes: [UInt8] = [0xAA, 0x01]
+        func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
+        bytes += le16(UInt16(padded.count + 4))
+        bytes += le16(0x0001)                             // routing strap -> app
+        bytes += le16(Frame.crc16Modbus(Array(bytes[0...5])))
+        bytes += padded
+        let crc = Frame.crc32(padded)
+        bytes += le16(UInt16(crc & 0xFFFF))
+        bytes += le16(UInt16(crc >> 16))
+        return Frame(bytes)!
+    }
+
+    /// A HISTORY_END carrying sector 0x1c:0x10, offset 0x21:0x00.
+    private func endFrame() -> Frame {
+        makeFrame(payload: [0x31, 0x07, 0x02,
+                            0x06, 0x1d, 0x6b, 0x47,
+                            0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF,
+                            0x1c, 0x10, 0x00, 0x00,
+                            0x21, 0x00, 0x00, 0x00,
+                            0x01, 0x02, 0x03])
+    }
+
+    /// One historical data record: the golden night record's values
+    /// (HR 58, RR 1027/1008 ms), built by the shared test-bytes helper.
+    private func recordFrame() -> Frame {
+        makeFrame(payload: HistoricalTestBytes.payload())
+    }
+
+    /// A session plus a recorder of every write the strap would receive.
+    /// The log is a class so the test sees appends made after makeSession
+    /// returns (a value-type array would be snapshotted, empty, at return).
+    private final class SentLog {
+        var entries: [(command: UInt8, params: [UInt8])] = []
+    }
+
+    private func makeSession() -> (HistorySync, SentLog) {
+        let log = SentLog()
+        let session = HistorySync { command, params in
+            log.entries.append((command, params))
+        }
+        return (session, log)
+    }
+
+    func testStartSendsTheThreeStepRitual() {
+        let (session, log) = makeSession()
+        session.start()
+        XCTAssertEqual(log.entries.map(\.command), [0x14, 0x22, 0x16],
+                       "abort leftover, query range, trigger the offload")
+        XCTAssertEqual(log.entries[2].params, [0x00],
+                       "the trigger's [0x00] payload is load-bearing (empty serves zero records)")
+        XCTAssertEqual(session.finished, false)
+        XCTAssertEqual(session.recordCount, 0)
+    }
+
+    func testFullSessionEventsInOrder() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+
+        session.ingest(makeFrame(payload: [0x31, 0x06, 0x01, 0x06, 0x1d, 0x6b, 0x47]))
+        session.ingest(recordFrame())
+        session.ingest(recordFrame())
+        session.ingest(endFrame())
+        session.ingest(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
+
+        XCTAssertEqual(events.count, 5)
+        guard case .burstStart = events[0] else { XCTFail("expected burstStart"); return }
+        guard case .record(let first) = events[1] else { XCTFail("expected record"); return }
+        XCTAssertEqual(first.heartRate, 58, "the record parses on its way through the session")
+        guard case .record = events[2] else { XCTFail("expected second record"); return }
+        guard case .burstEnd = events[3] else { XCTFail("expected burstEnd"); return }
+        guard case .complete(let n) = events[4] else { XCTFail("expected complete"); return }
+        XCTAssertEqual(n, 2, "complete reports the session's record tally")
+        XCTAssertEqual(session.recordCount, 2)
+        XCTAssertEqual(session.finished, true)
+
+        // The END's ack went out as 0x17 with the raw sector:offset bytes.
+        let acks = log.entries.filter { $0.command == 0x17 }
+        XCTAssertEqual(acks.count, 1)
+        XCTAssertEqual(acks[0].params, [0x01, 0x1c, 0x10, 0x00, 0x00, 0x21, 0x00, 0x00, 0x00])
+    }
+
+    func testFinishedSessionIgnoresLateFrames() {
+        let (session, log) = makeSession()
+        session.start()
+        session.ingest(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
+        let before = log.entries.count
+        session.ingest(recordFrame())
+        XCTAssertEqual(log.entries.count, before, "a finished session writes nothing more")
+    }
+
+    func testAbortStopsTheSessionAndKeepsRecords() {
+        let (session, log) = makeSession()
+        session.start()
+        var dropped = false
+        session.onEvent = { if case .linkDropped = $0 { dropped = true } }
+        session.abort()
+        XCTAssertEqual(session.finished, true)
+        XCTAssertEqual(log.entries.last?.command, 0x14, "abort tells the strap to stop")
+        session.ingest(recordFrame())
+        XCTAssertEqual(session.recordCount, 0, "frames after the abort are ignored")
+        XCTAssertEqual(dropped, false)
+    }
+
+    func testStopAfterRecordsEndsTheSessionAtTheCap() {
+        let (session, log) = makeSession()
+        session.start()
+        session.stopAfterRecords = 2
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+
+        session.ingest(recordFrame())                     // 1st: under the cap
+        session.ingest(recordFrame())                     // 2nd: hits the cap
+        XCTAssertEqual(session.recordCount, 2)
+        XCTAssertTrue(session.finished)
+        XCTAssertEqual(log.entries.last?.command, 0x14,
+                       "the cap stops the session with the same abort abort() uses")
+        guard case .complete(let n)? = events.last else { XCTFail("expected complete"); return }
+        XCTAssertEqual(n, 2)
+
+        session.ingest(recordFrame())                     // late frames ignored
+        XCTAssertEqual(session.recordCount, 2)
+    }
+
+    func testNoCapDrainsEverything() {
+        let (session, _) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        for _ in 0..<5 { session.ingest(recordFrame()) }
+        session.ingest(endFrame())
+        XCTAssertFalse(session.finished, "without stopAfterRecords the END, not a cap, finishes it")
+        session.ingest(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
+        guard case .complete = events.last else { XCTFail("expected complete from the END"); return }
+    }
+
+    func testLinkDropEndsTheSession() {
+        let (session, _) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.noteLinkDropped()
+        XCTAssertEqual(events.count, 1)
+        guard case .linkDropped = events[0] else { XCTFail("expected linkDropped"); return }
+        XCTAssertEqual(session.finished, true)
+    }
+
+    // MARK: holdAcks: the app acks only after it saved the burst
+
+    private let expectedAck: [UInt8] = [0x01, 0x1c, 0x10, 0x00, 0x00, 0x21, 0x00, 0x00, 0x00]
+
+    func testHoldAcksWaitsForTheApp() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.ingest(recordFrame())
+        session.ingest(endFrame())
+        XCTAssertEqual(log.entries.count, 3, "no ack before the app confirms")
+        XCTAssertTrue(session.hasPendingAck)
+        guard case .burstEnd? = events.last else { XCTFail("expected burstEnd"); return }
+
+        XCTAssertTrue(session.acknowledgeBurst())
+        XCTAssertEqual(log.entries.count, 4)
+        XCTAssertEqual(log.entries[3].command, 0x17)
+        XCTAssertEqual(log.entries[3].params, expectedAck)
+        XCTAssertFalse(session.hasPendingAck)
+        XCTAssertFalse(session.acknowledgeBurst(), "a second call sends nothing")
+        XCTAssertEqual(log.entries.count, 4)
+    }
+
+    func testDefaultAcksAtOnceAndHasNothingToAcknowledge() {
+        let (session, log) = makeSession()
+        session.start()
+        session.ingest(endFrame())
+        XCTAssertEqual(log.entries.last?.command, 0x17)
+        XCTAssertEqual(log.entries.last?.params, expectedAck)
+        XCTAssertFalse(session.hasPendingAck)
+        XCTAssertFalse(session.acknowledgeBurst())
+        XCTAssertEqual(log.entries.count, 4)
+    }
+
+    func testHeldAckIsDroppedOnAbort() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        session.ingest(endFrame())
+        session.abort()
+        XCTAssertFalse(session.hasPendingAck)
+        XCTAssertFalse(session.acknowledgeBurst(), "no ack after an abort")
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
+    }
+
+    func testHeldAckIsDroppedOnLinkDrop() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        session.ingest(endFrame())
+        session.noteLinkDropped()
+        XCTAssertFalse(session.acknowledgeBurst(), "no ack on a link that is gone")
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
+    }
+
+    func testHeldAckIsDroppedAtTheRecordCap() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.stopAfterRecords = 2
+        session.start()
+        session.ingest(recordFrame())
+        session.ingest(endFrame())
+        session.ingest(recordFrame())                     // the cap aborts
+        XCTAssertTrue(session.finished)
+        XCTAssertFalse(session.acknowledgeBurst())
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
+    }
+}

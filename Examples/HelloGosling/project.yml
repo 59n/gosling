@@ -1,0 +1,30 @@
+# The dogfood app: a real iOS app that does nothing but `import Gosling`.
+# Regenerate the Xcode project with:  xcodegen generate
+name: HelloGosling
+options:
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  Gosling:
+    path: ../..
+targets:
+  HelloGosling:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Hello Gosling
+        NSBluetoothAlwaysUsageDescription: Hello Gosling talks to your strap over Bluetooth, so it needs permission.
+        UILaunchScreen: {}
+    settings:
+      base:
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: N826329WFG
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.hellogosling
+    dependencies:
+      - package: Gosling
+        product: Gosling

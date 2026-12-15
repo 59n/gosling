@@ -1,0 +1,53 @@
+{
+  "session": "2026-12-15 14:34 +0100, test strap, left wrist: a normal history sync on a strap that emits revision-22 records (marker 0x16). The strap delivers one 188-byte R22 record per second, 1:1 with the 0x12 records. The full drain carried 309 frames (13:29:12..13:34:28 UTC, every CRC good); the first three are here, byte for byte.",
+  "strap": {
+    "serial": "0000000000",
+    "firmware": "50.44.1.0",
+    "batteryPercent": null,
+    "locked": false
+  },
+  "events": [
+    {
+      "direction": "tx",
+      "cmd": "0x91",
+      "frame": "aa 01 08 00 00 01 e6 71 23 00 91 03 2d 35 90 62",
+      "note": "Client hello: the exact bytes that start the identity reply."
+    },
+    {
+      "direction": "tx",
+      "cmd": "0x14",
+      "frame": "aa 01 08 00 00 01 e6 71 23 02 14 00 f7 dc e9 be",
+      "note": "ABORT_HISTORICAL_TRANSMITS: clear any leftover dump before asking for a range."
+    },
+    {
+      "direction": "tx",
+      "cmd": "0x22",
+      "frame": "aa 01 08 00 00 01 e6 71 23 03 22 00 b5 27 37 36",
+      "note": "Data-range request (0x22): the strap answers with what it holds."
+    },
+    {
+      "direction": "tx",
+      "cmd": "0x16",
+      "frame": "aa 01 08 00 00 01 e6 71 23 04 16 00 c7 c2 52 88",
+      "note": "Send historical data (0x16): the 309-frame R22 drain follows, mixed 1:1 with 0x12 records."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x2f",
+      "frame": "aa 01 b4 00 01 00 03 b1 2f 16 80 83 c2 1a 01 a8 40 21 6b 14 0e 04 00 5d 83 07 00 7c ff 55 ff 9c ff c1 ff c8 ff 27 00 e5 ff 01 00 74 ff 88 ff 3a ff e4 fc ca fb 81 fc 35 fd d2 fd 46 fe 67 fe 55 fe 05 fe 4b fe e5 fd a4 fe 4e ff 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 20 00 06 c0 05 9f 3c cd 1c 63 bf b8 5e 4b 3e 00 78 e0 3e 00 07 00 00 06 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 de e1 f1 b4",
+      "note": "First R22 record of the drain: 188-byte frame, type 0x2F, marker 0x16, subCommand 0x80. headWordA 18,530,947 = the per-frame counter (+1 per record); headWordB 1,797,341,352 = 2026-12-15 13:29:12 UTC, unix seconds stepping +1 per record; headWordC 0x0E14 (3604, meaning unpinned). The 163-byte blob at 0x15..0xb7 is the raw sensor copy of the DSP's struct; the stable and varying fields are mapped in the PublishedRecord type doc."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x2f",
+      "frame": "aa 01 b4 00 01 00 03 b1 2f 16 80 84 c2 1a 01 a9 40 21 6b 14 0e 04 00 e6 61 07 00 7c ff 8d ff 37 00 03 00 4f 00 03 ff db fc 1f fd c3 fd 8f fe 04 ff 5e ff b0 ff ab ff 7a ff 7e ff 6d ff de ff 1f 00 d1 00 34 01 32 01 fa 00 70 ff 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 20 62 0e 00 e6 51 3c 48 05 62 bf 0a 37 44 3e 52 b0 e5 3e 00 07 00 00 06 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 c1 8f 11 da",
+      "note": "Second record: headWordA +1, headWordB +1s. The head contract holds on the wire."
+    },
+    {
+      "direction": "rx",
+      "cmd": "0x2f",
+      "frame": "aa 01 b4 00 01 00 03 b1 2f 16 80 85 c2 1a 01 aa 40 21 6b 14 0e 04 00 ae 54 07 00 2a fe e2 fe 40 ff 1f 00 93 00 5b 01 d7 00 a3 01 43 01 19 02 eb 01 93 01 5b 02 29 02 77 02 44 02 81 00 6e ff 6d ff 0d 00 34 00 9a 00 07 01 c8 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 20 c9 00 40 71 cf 3c 29 b4 64 bf 52 b8 2d 3e ae bf df 3e 00 07 00 00 06 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 91 ca 62 37",
+      "note": "Third record: headWordA +1, headWordB +1s. Three frames, one contract."
+    }
+  ]
+}

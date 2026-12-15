@@ -1,0 +1,11 @@
+.DS_Store
+.build/
+.swiftpm/
+*.xcodeproj
+
+# Local-only folders.
+/PrivateFixtures/
+/research/
+/edge/
+/GOSLING_*.md
+/.agent/

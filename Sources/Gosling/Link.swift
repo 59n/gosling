@@ -1,0 +1,45 @@
+import Foundation
+
+/// The measured manners of the strap's BLE link.
+///
+/// These are not guesses. Every constant here was measured on the test
+/// strap (fw 50.44.1.0) across dozens of sessions and
+/// recorded with its measurement. Other clients get them wrong or rediscover
+/// them the hard way; the harness bakes them in.
+public enum LinkEtiquette {
+    /// Seconds to wait after a dropped link before reconnecting.
+    ///
+    /// Measured: 2-10s cooldowns fail every cycle, 30-60s all pass. The strap
+    /// needs roughly 30 seconds to clean up after a dropped connection.
+    /// Reconnecting sooner gets you a dead link that accepts writes and
+    /// answers nothing.
+    public static let reconnectCooldown: TimeInterval = 30
+
+    /// How many console commands to pack into one BLE write.
+    ///
+    /// Measured: the strap answers every line of a batch of 8 commands.
+    /// Fewer writes, and one long-lived connection survives 15+ writes
+    /// without the strap dropping it.
+    public static let maxBatchPerWrite = 8
+
+    /// The MTU the strap negotiates on connect.
+    ///
+    /// Observed on every session: the connect banner prints "mtu = 247".
+    /// Frames larger than this get split, so the harness never assumes more.
+    public static let negotiatedMTU = 247
+
+    /// The strap's three answer states, measured live.
+    ///
+    /// - `awake`: worn and sensing. Answers everything, console memory
+    ///   reads included (once, with the fire-and-forget write fix).
+    /// - `halfAsleep`: off-wrist but recent. Takes writes, answers nothing.
+    ///   The console hammer run (30 fires over 2 minutes) landed every write
+    ///   and got zero replies in this state.
+    /// - `deepSleep`: long off-wrist. Writes do not even land. Only a wrist
+    ///   shake or a `blueutil` power cycle revives it.
+    public enum StrapState: String, Sendable {
+        case awake
+        case halfAsleep
+        case deepSleep
+    }
+}

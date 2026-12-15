@@ -1,0 +1,346 @@
+@preconcurrency import CoreBluetooth
+import Foundation
+
+/// A live connection to one strap: the CoreBluetooth transport plus the
+/// hello handshake.
+///
+/// # Lifecycle
+///
+/// 1. ``connect(to:)`` connects and discovers the service.
+/// 2. The moment the write characteristic is ready, the fixed client hello
+///    (cmd 0x91) goes out automatically.
+/// 3. The strap answers twice: first PENDING (an empty body), then SUCCESS
+///    with the full 128-byte identity. ``onHello`` fires with the parsed
+///    ``Hello``.
+/// 4. Every later frame, in either direction, arrives on ``onFrame``.
+///
+/// # Threading
+///
+/// The central manager is created on the main queue (CoreBluetooth's default
+/// when the queue argument is nil), so the whole class is main-actor
+/// isolated: callbacks arrive on main, state is main-state, no locking.
+///
+/// # Files
+///
+/// The transport lives in four files: this one (the connection type and its
+/// state), `StrapBrowser.swift` (scanning), `Strap+Commands.swift` (the
+/// command senders: arm, clock, history, console) and
+/// `Strap+CoreBluetooth.swift` (the delegate plumbing).
+@MainActor public final class Strap: NSObject {
+    /// Creates a strap connection.
+    ///
+    /// - Parameter restoreIdentifier: opt-in iOS state restoration. Give
+    ///   the connection a stable identifier and iOS rebuilds the strap
+    ///   link (and this `Strap`'s delegate attachment) when the system
+    ///   relaunches a backgrounded app, so an overnight link survives the
+    ///   app being dropped. See <doc:BackgroundUse>. Default nil: today's
+    ///   behaviour, the link dies with the app.
+    public init(restoreIdentifier: String? = nil) {
+        self.restoreIdentifier = restoreIdentifier
+        super.init()
+    }
+
+    /// The CoreBluetooth state-restoration identifier this connection was
+    /// created with, nil by default. Read it to render or log what
+    /// restoration key the app owns; the init is the only way to set it.
+    public let restoreIdentifier: String?
+
+    /// The fixed 16-byte hello frame every session opens with, byte for
+    /// byte: SOF, revision, length 8,
+    /// routing app->strap, header CRC, then payload 23 00 91 03 (command,
+    /// seq 0, hello, param 3 = "give me the revision-3 hello with lock
+    /// info").
+    public static let clientHello: [UInt8] = [
+        0xAA, 0x01, 0x08, 0x00, 0x00, 0x01, 0xE6, 0x71,
+        0x23, 0x00, 0x91, 0x03, 0x2D, 0x35, 0x90, 0x62,
+    ]
+
+    /// Called when the hello reply parses. The strap's whole identity in one
+    /// shot: serial, firmware, battery, lock state.
+    public var onHello: ((Hello) -> Void)?
+
+    /// Called for every frame that arrives after the hello.
+    public var onFrame: ((Frame) -> Void)?
+
+    /// Called when the link drops, for any reason. Fires on every drop,
+    /// including drops the harness then reconnects from; ``autoReconnect``
+    /// decides whether a reconnect follows.
+    public var onDisconnect: ((Error?) -> Void)?
+
+    /// Called when the strap REFUSES an acknowledged write. The strap sometimes
+    /// rejects the write-response type on a perfectly healthy link (measured:
+    /// the dogfood phone's hello write), and ``send(command:params:seq:)``
+    /// retries the refused bytes fire-and-forget. This fires so a dogfood app
+    /// can see the refusals instead of guessing at silence.
+    public var onWriteRefusal: ((Error?) -> Void)?
+
+    /// Called for every live heart-rate sample on the STANDARD heart-rate
+    /// profile (0x2A37): the bpm, plus any R-R intervals in milliseconds
+    /// (empty when the sample carried none).
+    ///
+    /// This is where live HR actually comes from. The fd4b channels carry
+    /// history, events and console text; the running bpm rides the standard
+    /// Bluetooth Heart Rate service next to them, unbonded and at ~1 Hz.
+    public var onHeartRate: ((Int, [Int]) -> Void)?
+
+    /// Whether the strap reconnects by itself after a drop, after the
+    /// measured ``LinkEtiquette/reconnectCooldown`` (30 seconds: shorter
+    /// cooldowns buy a link that accepts writes and answers nothing).
+    ///
+    /// Default true. The reconnection re-runs the hello handshake, so
+    /// ``onHello`` fires again on the fresh session. Set false to drive
+    /// reconnection yourself from ``onDisconnect``.
+    public var autoReconnect = true
+
+    /// Whether every connect ends with the strap's clock being set (SET_CLOCK
+    /// + GET_CLOCK, right after the hello reply). Default true.
+    ///
+    /// Load-bearing on the test strap: an un-clocked 5.0 discards sensor
+    /// data and its
+    /// history offloads "succeed" with metadata only. The 8-byte payload is
+    /// the hardware-validated 5/MG form. Set false to clock the strap
+    /// yourself with ``setClock(to:)``.
+    public var autoClockOnHello = true
+
+    /// The live historical-offload session, nil when no drain is running.
+    /// The setter is internal: ``syncHistory()`` in Strap+Commands.swift is
+    /// what assigns it.
+    public internal(set) var historySession: HistorySync?
+
+    /// The connected peripheral's identifier, once connected. The setter is
+    /// internal: the delegate plumbing in Strap+CoreBluetooth.swift assigns it.
+    public internal(set) var connectedIdentifier: String?
+
+    /// Called for every line of text the debug console emits. The channel is
+    /// internal by design: users get the console's knowledge baked into the
+    /// harness, not the channel itself (see ``Console``). Dogfood apps that
+    /// want to watch the strap think out loud may listen.
+    public var onConsoleLine: ((String) -> Void)?
+
+    /// Called for the harness's own diagnostics: write refusals on descriptor
+    /// (subscribe) writes, where the refusal names the characteristic whose
+    /// notify never started. Dogfood apps log this into their strap log; apps
+    /// that don't set it simply hear nothing.
+    public var onLog: ((String) -> Void)?
+
+    // MARK: Connection lifecycle
+
+    /// Where the connection is in its life: what to render right now.
+    ///
+    /// Apps drive their UI from this instead of guessing from silence:
+    /// "Connecting..." on `.connecting`, the strap's screen on
+    /// `.connected`, "Reconnecting in Ns..." on `.reconnecting`, the
+    /// error on `.failed`, "Tap to connect" on `.disconnected`.
+    ///
+    /// The phase is also readable at any moment as ``phase``, so a screen
+    /// that appears mid-connection renders correctly without waiting for
+    /// the next transition.
+    public enum ConnectionPhase: Equatable, Sendable {
+        /// Nothing is connecting. The state before ``connect(to:)`` and
+        /// after ``disconnect()``.
+        case disconnected
+        /// ``connect(to:)`` was called; CoreBluetooth is working toward
+        /// the peripheral (scan, cache lookup, or the link itself).
+        case connecting
+        /// The GATT link is up. The hello handshake follows automatically;
+        /// ``onHello`` is the moment the strap's identity is known.
+        case connected
+        /// The link dropped and the measured reconnect cooldown
+        /// (``LinkEtiquette/reconnectCooldown``, 30s) is running. The
+        /// associated value is the seconds until the reconnect fires.
+        /// Only when ``autoReconnect`` is true; a drop with it false is
+        /// just ``disconnected`` with the error on ``onDisconnect``.
+        case reconnecting(after: TimeInterval)
+        /// The connect attempt failed outright (no answer, peripheral
+        /// gone). The associated value is the error's description. A
+        /// failed first connect does not retry; call ``connect(to:)``
+        /// again. A failed reconnect behaves the same way.
+        case failed(String)
+    }
+
+    /// Where the connection is right now. Same values ``onPhase`` reports.
+    public private(set) var phase: ConnectionPhase = .disconnected
+
+    /// Called on every phase transition, in order, on the main actor.
+    /// Set this before ``connect(to:)`` to catch the first transition.
+    public var onPhase: ((ConnectionPhase) -> Void)?
+
+    // MARK: Bonding
+
+    /// The bond state with this strap: whether iOS and the strap share
+    /// encryption keys.
+    ///
+    /// The strap works UNBONDED in every capture (the live HR profile is
+    /// one too), so `.unbonded` is the normal, working state, not a fault.
+    ///
+    /// CoreBluetooth exposes no bond query: `CBPeripheral.state` says only
+    /// connected, and the headers' only bond-adjacent signal is the
+    /// `peerRemovedPairingInformation` error (checked against the macOS
+    /// 27.2 SDK). gosling therefore reports `.unbonded` on every connect,
+    /// which is the measured state, and `.bonded` is reserved for a link
+    /// iOS upgrades after a pairing the strap demands, which no capture
+    /// has required yet.
+    public enum BondState: Equatable, Sendable {
+        /// Not connected yet. Before the first ``connect(to:)``.
+        case unknown
+        /// Connected without pairing. The strap's measured default: it
+        /// runs unbonded in every capture, and no iOS bond query exists to
+        /// contradict that.
+        case unbonded
+        /// Paired: the link is encrypted with shared keys. Reserved; no
+        /// capture has demanded pairing yet.
+        case bonded
+    }
+
+    /// The bond state right now. Same values ``onBondChange`` reports.
+    public private(set) var bondState: BondState = .unknown
+
+    /// Called when the bond state changes, on the main actor.
+    public var onBondChange: ((BondState) -> Void)?
+
+    // MARK: Transport state
+    //
+    // Internal, not public API: the delegate plumbing in
+    // Strap+CoreBluetooth.swift and the command senders in
+    // Strap+Commands.swift read and write this state directly.
+
+    var manager: CBCentralManager?
+    var peripheral: CBPeripheral?
+    var writeChar: CBCharacteristic?
+    var consoleInChar: CBCharacteristic?
+    /// Console writes awaiting their acknowledgement, in order. CoreBluetooth
+    /// delivers write callbacks in order, so the queue's head is always the
+    /// write that just completed.
+    var pendingConsoleWrites: [Data] = []
+    var helloSent = false
+
+    /// Whether this link has already been clocked. The strap can answer
+    /// hello twice in one connect (a second client on the same link asks
+    /// too), and each answer used to clock it again.
+    var clockedThisLink = false
+
+    /// Whether a hello reply should clock the strap now: once per link,
+    /// and only with ``autoClockOnHello`` on. Marks the link clocked.
+    func claimAutoClock() -> Bool {
+        guard autoClockOnHello, !clockedThisLink else { return false }
+        clockedThisLink = true
+        return true
+    }
+    var reconnectScheduled = false
+    var manuallyDisconnected = false
+    var wantedIdentifier: String?
+    var wantedPeripheral: CBPeripheral?
+    /// The most recent command write's bytes, kept so ``didWriteValueFor`` can
+    /// retry a refused write fire-and-forget. Writes go out in order, so by the
+    /// time an acknowledgement (or refusal) arrives this is the write that just
+    /// went out.
+    var lastCommandWrite: Data?
+    var nextSeq: UInt8 = 0
+    /// Frames that arrived on a frame channel but failed the parse (bad CRC,
+    /// length mismatch, unknown type or routing). Counted and preview-logged
+    /// so "never arrived" stays distinguishable from "arrived but rejected".
+    var droppedFrames = 0
+    /// Per-characteristic reassembly buffers. Frames longer than the ATT MTU
+    /// (the raw stream's ~1.2 KB type-0x2B records at MTU 247) arrive as
+    /// several notifications; each characteristic's fragments are stitched
+    /// here into whole frames before the parser sees them. Kept per-channel
+    /// so interleaved notifications on different characteristics cannot
+    /// splice into each other.
+    var fragmentBuffers: [CBUUID: FrameAccumulator] = [:]
+
+    /// Connects to a strap found by ``StrapBrowser``.
+    ///
+    /// - Parameter identifier: the ``StrapDevice/identifier`` from the scan.
+    ///   The browser keeps its own peripheral objects, so the identifier is
+    ///   what survives between a scan and a connect.
+    public func connect(to identifier: String) {
+        guard manager == nil else { return }
+        self.wantedIdentifier = identifier
+        // A peripheral object belongs to the manager that produced it; a
+        // new manager must not inherit one from an earlier session.
+        wantedPeripheral = nil
+        setPhase(.connecting)
+        #if os(iOS)
+        // With a restore identifier, iOS remembers THIS manager: after the
+        // system kills and relaunches the app, centralManager(_:
+        // willRestoreState:) hands the strap back instead of the link
+        // dying with the app. macOS has no state restoration and ignores it.
+        if let restoreIdentifier {
+            manager = CBCentralManager(delegate: self, queue: nil,
+                                       options: [CBCentralManagerOptionRestoreIdentifierKey: restoreIdentifier])
+        } else {
+            manager = CBCentralManager(delegate: self, queue: nil)
+        }
+        #else
+        manager = CBCentralManager(delegate: self, queue: nil)
+        #endif
+    }
+
+    /// Sends a command to the strap, framed and CRC'd.
+    ///
+    /// Internal on purpose: the public surface is the curated methods
+    /// only (``armRealtimeHR()``, ``armRawStream(members:)``,
+    /// ``toggleLiveSteps(on:)``, ``syncHistory()``, the alarm and haptic
+    /// commands, ``setClock(to:)``), so nothing destructive or
+    /// memory-writing is reachable from an app. The harness's own tools
+    /// call this directly.
+    ///
+    /// - Returns: the sequence number assigned to this command, so the reply
+    ///   can be matched. Nil when nothing is connected.
+    @discardableResult
+    func send(command: UInt8, params: [UInt8] = [], seq: UInt8? = nil) -> UInt8? {
+        guard let peripheral, let writeChar else { return nil }
+        let useSeq = seq ?? nextSeq
+        nextSeq = nextSeq &+ 1
+        let frame = Frame.build(command: command, params: params, seq: useSeq)
+        lastCommandWrite = Data(frame)
+        onLog?("→ command 0x\(String(command, radix: 16, uppercase: true)) seq \(useSeq)"
+            + (params.isEmpty ? "" : " [\(params.map { String($0, radix: 16, uppercase: true) }.joined(separator: " "))]")
+            + " (\(frame.count) bytes)")
+        peripheral.writeValue(Data(frame), for: writeChar, type: .withResponse)
+        return useSeq
+    }
+
+    /// Disconnects and releases the manager. No auto-reconnect follows this
+    /// one; the caller asked to be done.
+    public func disconnect() {
+        manuallyDisconnected = true
+        if let peripheral {
+            manager?.cancelPeripheralConnection(peripheral)
+        }
+        manager = nil
+        peripheral = nil
+        writeChar = nil
+        consoleInChar = nil
+        pendingConsoleWrites = []
+        helloSent = false
+        clockedThisLink = false
+        setPhase(.disconnected)
+    }
+
+    /// Moves ``phase`` and reports the change. No-op when the phase is
+    /// unchanged, so repeated delegate callbacks cannot fire duplicates.
+    func setPhase(_ new: ConnectionPhase) {
+        guard phase != new else { return }
+        phase = new
+        onPhase?(new)
+    }
+
+    /// Moves ``bondState`` and reports the change (same no-op-when-equal
+    /// rule as ``setPhase``).
+    func setBond(_ new: BondState) {
+        guard bondState != new else { return }
+        bondState = new
+        onBondChange?(new)
+    }
+
+    /// Reports the bond state once the link is up. CoreBluetooth gives no
+    /// bond query (see ``BondState``), and the strap runs unbonded in every
+    /// capture, so a connected link reports `.unbonded`, the measured
+    /// state. Cheap enough to call from every notification: iOS could
+    /// upgrade the link after a pairing the strap demands.
+    func refreshBond() {
+        guard let peripheral, peripheral.state == .connected else { return }
+        setBond(.unbonded)
+    }
+}

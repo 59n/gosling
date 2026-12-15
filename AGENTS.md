@@ -1,0 +1,105 @@
+# AGENTS.md — integrating Gosling
+
+You are integrating the Gosling package into an app (or extending the
+package itself). This file is your onboarding: what to read, the invariants
+that will bite you, and how to prove your work. Skim the README first for
+the story, then work through this.
+
+## What Gosling is
+
+A Swift package (library product `Gosling`, iOS 16+ / macOS 13+) that speaks
+the WHOOP 5.0 / MG strap's Bluetooth protocol: scanning, the hello
+handshake, live heart rate, the raw waveform stream, the historical
+offload and buzz/alarm. Every constant carries the measurement behind it.
+v0.3.0.
+
+## Read order
+
+1. `README.md` — what's in the box, quick start, roadmap.
+2. `MIGRATION.md` — concept map from raw CoreBluetooth and other
+   clients. Start here if you maintain an
+   older client.
+3. The doc comments on the types you touch. They are the source of truth
+   for wire facts, and they say WHY, with the measurement.
+4. `UNKNOWNS.md` — every open question, with what would settle it. CHECK IT before you
+   "discover" something: several questions are already answered here, with
+   the firmware function addresses that proved them.
+
+## Wiring it up (the five-minute version)
+
+```swift
+import Gosling
+
+let browser = StrapBrowser()
+browser.onStrapFound = { device in strap.connect(to: device.identifier) }
+browser.start()
+
+let strap = Strap()                       // @MainActor, like everything here
+strap.onPhase      = { phase in ... }     // connecting/connected/reconnecting/failed
+strap.onHello      = { hello in ... }     // fires itself after connect
+strap.onFrame      = { frame in ... }     // every non-hello frame, parsed
+strap.onHeartRate  = { bpm, rr in ... }   // live BPM via standard 0x2A37
+```
+
+Reference integration in-repo: `Examples/ReferenceIntegration/
+StrapAdapter.swift` folds a Strap and a StrapBrowser into one published
+state value, the shape most apps want. Copy it and delete what you don't
+need.
+
+## Invariants that will bite you
+
+- **Everything is `@MainActor`.** `Strap` is main-actor isolated by design
+  (CoreBluetooth's manager runs on the main queue). Hop to your own actor
+  for off-main work; never spin a lock around Strap state.
+- **The hello fires itself.** Don't send cmd 0x91 yourself. And
+  `autoClockOnHello` is load-bearing: an un-clocked 5.0 discards sensor
+  data, so don't turn it off without replacing `setClock()`.
+- **Frames ride ANY of four notify characteristics.** Channel is not
+  predictable per frame type; gosling subscribes to all four and parses
+  what arrives. Don't route by channel.
+- **Live HR is NOT on the fd4b channels.** The running bpm rides the
+  standard Bluetooth Heart Rate service (0x2A37) via `onHeartRate`. The
+  fd4b sensor channel carries historical 0x2F packets only.
+- **Arm order matters.** `armRawStream` sends five writes in a
+  hardware-verified order (81 first, IMU selector 106 second). Don't
+  reorder, and never add a write that outlives the stream (the wrist
+  selection and raw-save toggle were removed for that reason); the doc comment on `armSequence` is the experiment record.
+- **Reconnect cooldown is 30 seconds, measured.** Shorter buys a link that
+  accepts writes and answers nothing. It's `LinkEtiquette.reconnectCooldown`.
+- **History needs the ack loop.** `syncHistory()` runs the whole
+  conversation; if you reimplement it, each burst must be ACKed (0x17) or
+  the drain stalls.
+
+## Testing without a strap
+
+The fixtures in `Sources/Gosling/Fixtures` are golden session captures
+plus synthetic twins of the private health captures. Replay one
+through `Simulator` (deterministic, no CoreBluetooth) and your integration
+is testable in CI and on a desk:
+
+```swift
+let fixture = try Fixture.bundled("hello-session-20261213")
+for await event in Simulator(fixture: fixture).replay() { ... }
+```
+
+SwiftPM gotchas already hit once, don't rediscover: fixture resources must
+live under `Sources/Gosling/`, `Bundle.module` lookups need
+`subdirectory: "Fixtures"`, and tools version must be 6.0.
+
+## Extending the package
+
+- New wire knowledge goes in the matching type's doc comment WITH its
+  measurement (capture date, fixture, statistics). Evidence, not vibes.
+  Never cite firmware internals (addresses, symbols, disassembly).
+- New open questions go in `UNKNOWNS.md` in the same shape
+  (what we saw, what would settle it).
+- New public API needs a DocC-bar doc comment and a test. The bar: a
+  stranger should be able to use it from the doc comment alone.
+- Before committing: `swift build` (zero warnings) and `swift test`
+  (all green). If you changed the transport, build the example
+  app against the package too.
+
+## What Gosling is not
+
+Health logic (your app's job), WHOOP 4.0 (different wire), threading beyond
+main (hop yourself), a schema file (the doc comments ARE the schema).

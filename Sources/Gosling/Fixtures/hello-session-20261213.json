@@ -1,0 +1,47 @@
+{
+  "session": "2026-12-13 01:24:26 +0100",
+  "strap": {
+    "serial": "0000000000",
+    "firmware": "50.44.1.0",
+    "batteryPercent": 74.4,
+    "locked": false
+  },
+  "events": [
+    {
+      "direction": "tx",
+      "cmd": "0x91",
+      "frame": "aa 01 08 00 00 01 e6 71 23 00 91 03 2d 35 90 62",
+      "note": "client hello: wakes the strap, starts the session"
+    },
+    {
+      "direction": "rx",
+      "cmd": null,
+      "frame": "aa 01 78 00 01 00 3c e1 24 2c 91 00 02 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 76 53 10 31",
+      "note": "hello reply part 1"
+    },
+    {
+      "direction": "rx",
+      "cmd": null,
+      "frame": "aa 01 78 00 01 00 3c e1 24 2d 91 00 01 03 e8 02 00 00 00 c2 e5 1d 6b 5c 0f 00 00 30 30 30 30 30 30 30 30 30 30 00 32 61 65 31 63 66 37 65 38 36 30 39 62 37 63 62 65 34 61 62 35 64 62 39 33 62 37 66 38 62 30 65 30 38 38 36 33 32 66 31 32 62 61 36 30 36 38 34 66 65 62 61 64 62 0d 00 00 00 00 00 00 00 52 00 00 00 32 2c 01 00 00 00 00 0c 00 04 01 01 00 00 00 00 00 00 00 00 cb a7 1b 07",
+      "note": "hello reply part 2: serial, fw, battery, lock state"
+    },
+    {
+      "direction": "tx",
+      "cmd": "0x8d",
+      "frame": "aa 01 08 00 00 01 e6 71 23 01 8d 01 6b 63 2b 6b",
+      "note": "advertising name request"
+    },
+    {
+      "direction": "rx",
+      "cmd": null,
+      "frame": "aa 01 1c 00 01 00 23 d1 24 2e 8d 01 01 01 01 0b 57 48 4f 4f 50 20 55 43 41 4e 00 00 00 00 00 00 85 76 e3 5f",
+      "note": "advertising name reply: the strap's factory BLE name"
+    },
+    {
+      "direction": "rx",
+      "cmd": null,
+      "frame": "aa 01 24 00 01 00 2e b1 30 14 03 00 06 c6 1d 6b 47 61 14 00 02 f5 02 00 00 1c 10 00 00 00 00 1b 09 0a 00 21 00 00 00 00 f7 65 69 69",
+      "note": "spontaneous event packet (type 0x30, code 0x03), captured 2026-12-12 23:09:11 with no command asking for it; timestamp 1797113350 decodes to that same minute"
+    }
+  ]
+}
