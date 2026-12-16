@@ -68,6 +68,12 @@ import Foundation
         case burstStart
         /// One stored record arrived, parsed (heart rate, SpO2, motion).
         case record(DataPacket)
+        /// A data record (frame kind `.data`, 0x2F) that Gosling could not
+        /// decode: an unknown record type or a failed parse. The raw frame is
+        /// handed over so the app can store it; the burst ack frees it on the
+        /// strap like any other record, so an app that ignores this event
+        /// loses the record for good.
+        case unparsedRecord(Frame)
         /// A burst ended. Unless ``HistorySync/holdAcks`` is set, the
         /// session has already sent the strap's ack (the ack is what makes
         /// the strap send the next burst), so this is purely informational.
@@ -80,6 +86,11 @@ import Foundation
         /// The link dropped mid-session. Un-acked records stay on the strap;
         /// start a fresh ``Strap/syncHistory()`` after the reconnect.
         case linkDropped
+        /// A newer ``Strap/syncHistory()`` replaced this session before it
+        /// finished. It sends nothing more: a held ack is dropped, so a late
+        /// ``HistorySync/acknowledgeBurst()`` returns false, and its un-acked
+        /// records stay on the strap for the new session.
+        case superseded
     }
 
     /// Called for every event, in order, on the main actor.
@@ -87,6 +98,12 @@ import Foundation
 
     /// How many records this session has received so far.
     public private(set) var recordCount = 0
+
+    /// How many data records (0x2F) this session received but could not
+    /// decode (an unknown record type or a failed parse). They arrive as
+    /// ``Event/unparsedRecord(_:)`` with the raw frame; they do NOT count
+    /// toward ``recordCount`` or ``stopAfterRecords``.
+    public private(set) var unparsedRecordCount = 0
 
     /// When set, the session ends itself once it has handed over this many
     /// records: the last record still arrives, then the session aborts
@@ -104,6 +121,12 @@ import Foundation
     /// in between) loses them; holding closes that window. The strap sends
     /// nothing more until the ack, so at most one burst is ever pending.
     /// Set it before the first burst ends. Default false: ack at once.
+    ///
+    /// With the default (false) the ack goes out the moment the burst ends,
+    /// so an app must have stored every ``Event/record(_:)`` and
+    /// ``Event/unparsedRecord(_:)`` by the time ``Event/burstEnd`` arrives
+    /// (store synchronously in the callback), or set ``holdAcks`` and call
+    /// ``acknowledgeBurst()`` after its save.
     public var holdAcks = false
 
     /// True while a burst has ended and its ack is held for
@@ -178,6 +201,16 @@ import Foundation
             }
             return
         }
+        if frame.kind == .data {
+            // A data record Gosling could not decode (unknown record type or
+            // failed parse). Hand the raw frame over instead of dropping it:
+            // the burst ack below frees this record on the strap like any
+            // other, so a silent drop here would lose it for good. Not
+            // counted toward recordCount or stopAfterRecords.
+            unparsedRecordCount += 1
+            onEvent?(.unparsedRecord(frame))
+            return
+        }
         guard let event = frame.historyEvent else { return }
         switch event.meta {
         case .start:
@@ -202,6 +235,19 @@ import Foundation
         finished = true
         pendingAck = nil
         onEvent?(.linkDropped)
+    }
+
+    /// Retires this session because a newer ``Strap/syncHistory()`` replaced
+    /// it. It sends no command (the new session's ``start()`` already sends
+    /// the abort 0x14 first), drops any held ack, reports
+    /// ``Event/superseded`` and stops: a late ``acknowledgeBurst()`` returns
+    /// false, and the un-acked records stay on the strap for the new session.
+    /// No-op on a session that already finished.
+    func retire() {
+        guard !finished else { return }
+        finished = true
+        pendingAck = nil
+        onEvent?(.superseded)
     }
 }
 

@@ -8,7 +8,7 @@
 ///
 /// # Status
 ///
-/// v0.3.2: the CoreBluetooth transport, the protocol parsers, the history
+/// v0.3.3: the CoreBluetooth transport, the protocol parsers, the history
 /// sync, the fixtures and the simulator all exist and are tested. The
 /// public surface is the curated command set (see ``Strap``); the raw
 /// command write is internal, so nothing destructive is reachable from an
@@ -29,5 +29,5 @@
 /// ```
 public enum Gosling {
     /// Semantic version of the harness.
-    public static let version = "0.3.2"
+    public static let version = "0.3.3"
 }

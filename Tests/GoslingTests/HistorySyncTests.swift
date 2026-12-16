@@ -229,4 +229,69 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertFalse(session.acknowledgeBurst())
         XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
     }
+
+    // MARK: unparsed records: never dropped silently
+
+    /// A 0x2F frame whose record type Gosling does not know (marker byte
+    /// 0x14 here): the raw frame arrives as ``HistorySync/Event/unparsedRecord(_:)``,
+    /// counted separately from ``HistorySync/recordCount``, and the burst
+    /// still acks as before so the strap frees the record like any other.
+    func testUnknownRecordTypeIsHandedOverNotDropped() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+
+        // Type 0x2F, marker 0x14: none of 0x12/0x1a/0x11/0x16/0x10, so the
+        // data-packet parse fails and the session must still report it.
+        session.ingest(makeFrame(payload: [0x2F, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]))
+        session.ingest(endFrame())
+
+        XCTAssertEqual(session.unparsedRecordCount, 1)
+        XCTAssertEqual(session.recordCount, 0, "an unparsed record is not a parsed record")
+        guard case .unparsedRecord(let frame)? = events.first else {
+            XCTFail("expected unparsedRecord"); return
+        }
+        XCTAssertEqual(frame.raw[8], 0x2F)
+        XCTAssertEqual(frame.raw[9], 0x14, "the raw frame is handed over as-is")
+        // The burst end still acks: the strap frees the record either way.
+        let acks = log.entries.filter { $0.command == 0x17 }
+        XCTAssertEqual(acks.count, 1)
+        XCTAssertEqual(acks[0].params, expectedAck)
+    }
+
+    // MARK: retire: a newer session replaces this one
+
+    func testRetireReportsSupersededOnceAndSendsNothing() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        let afterStart = log.entries.count
+
+        session.retire()
+        XCTAssertTrue(session.finished)
+        XCTAssertEqual(events.count, 1)
+        guard case .superseded = events[0] else { XCTFail("expected superseded"); return }
+        XCTAssertEqual(log.entries.count, afterStart, "retire sends no command: the new session's start() aborts first")
+
+        session.retire()                                 // a finished session ignores it
+        XCTAssertEqual(events.count, 1, "superseded fires exactly once")
+        session.ingest(recordFrame())                    // late frames ignored
+        XCTAssertEqual(session.recordCount, 0)
+        XCTAssertEqual(session.unparsedRecordCount, 0)
+    }
+
+    func testRetireDropsTheHeldAck() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        session.ingest(endFrame())
+        XCTAssertTrue(session.hasPendingAck)
+
+        session.retire()
+        XCTAssertFalse(session.hasPendingAck)
+        XCTAssertFalse(session.acknowledgeBurst(), "no ack after the session was superseded")
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 }, "the held ack never goes out")
+    }
 }

@@ -16,7 +16,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.2. Everything below exists and has tests.
+Version 0.3.3. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -37,6 +37,10 @@ Version 0.3.2. Everything below exists and has tests.
   Information Service; `Hello.model` reads it from the serial prefix as the fallback.
   The curated ECG commands and the `ecgStartPlan` / `ecgRestartPlan` / `ecgStopPlan` write lists
   run an ECG reading. See [ECG (MG only)](#ecg-mg-only).
+- **Battery level.** `strap.batteryLevel` reads the standard Bluetooth Battery service (0x180F), one
+  byte 0 to 100 percent, and `onBatteryLevel` fires on every read and notification, so the figure stays
+  live during the link — the hello's `batteryPercent` is only the one-shot at connect. `disarmRealtimeHR()`
+  turns the live heart-rate stream off again to save strap battery.
 - **`Haptics` and `Alarm`** buzz the strap and arm, run or cancel its alarm. `AlarmBuzz` picks the effects,
   repeats and a crescendo.
 - **`LinkEtiquette`** holds the link's measured limits as constants: the 30-second reconnect cooldown,
@@ -151,6 +155,17 @@ contact. Each one closes an entry in [UNKNOWNS.md](UNKNOWNS.md).
 
 Not planned: WHOOP 4.0 support, health scoring (that's your app's job) and running off the main thread (hop
 yourself).
+
+## Credits
+
+- **The rev-21 raw record's accelerometer layout** (4096 counts per g, the same axes as the stored gravity
+  reading): noah ([@allen3clix](https://x.com/allen3clix)). Verified here on our own captures before it went
+  in; see [UNKNOWNS.md](UNKNOWNS.md).
+- **Command writes sent twice, the heart-rate flag bits, and the history and reconnect edge cases**
+  (issues #3, #4 and #5): CreasyBear ([@CreasyBear](https://github.com/CreasyBear)).
+- **The 5.0/MG's millisecond RR on 0x2A37**: from NOOP's `Whoop5RR` capture analysis. NOOP's field reports
+  also confirmed two of the #5 fixes: stale notify subscriptions after a state restoration (their #613) and
+  a reconnect left pending so it survives suspension (their #1413).
 
 ## Not affiliated
 

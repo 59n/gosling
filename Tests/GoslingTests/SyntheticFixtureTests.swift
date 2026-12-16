@@ -112,6 +112,20 @@ final class SyntheticFixtureTests: XCTestCase {
 
     // MARK: - synthetic-ecg
 
+    /// The synthetic hello frame is byte-for-byte the captured Dec 13
+    /// hello: payload 23 00 91 03 with the frame() helper's own CRC32
+    /// tail (2d 35 90 62), which the generator used to duplicate inside
+    /// the payload. And it parses as a frame.
+    func testSyntheticHelloFrameMatchesTheCapturedHello() throws {
+        let synthetic = try Fixture.bundled("synthetic-ecg")
+        let captured = try Fixture.bundled("hello-session-20261213")
+        let syntheticHello = try XCTUnwrap(synthetic.events.first { $0.cmd == "0x91" && $0.direction == .tx })
+        let capturedHello = try XCTUnwrap(captured.events.first { $0.cmd == "0x91" && $0.direction == .tx })
+        XCTAssertEqual(syntheticHello.rawBytes, capturedHello.rawBytes,
+                       "the generated hello must equal the capture byte for byte")
+        XCTAssertNotNil(Frame(syntheticHello.rawBytes), "the hello must parse as a frame")
+    }
+
     /// The synthetic hello exchange parses: the tx frame and its reply.
     func testSyntheticHelloExchangeParses() throws {
         let fixture = try Fixture.bundled("synthetic-ecg")

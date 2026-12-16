@@ -11,7 +11,7 @@ A Swift package (library product `Gosling`, iOS 16+ / macOS 13+) that speaks
 the WHOOP 5.0 / MG strap's Bluetooth protocol: scanning, the hello
 handshake, live heart rate, the raw waveform stream, the historical
 offload and buzz/alarm. Every constant carries the measurement behind it.
-v0.3.2.
+v0.3.3.
 
 ## Read order
 
@@ -98,6 +98,37 @@ live under `Sources/Gosling/`, `Bundle.module` lookups need
 - Before committing: `swift build` (zero warnings) and `swift test`
   (all green). If you changed the transport, build the example
   app against the package too.
+
+## Audit checklist (from issues #1–#5)
+
+Five outside reports in one day found bugs that every test here passed. Each came
+from one of four habits. Check a change against all four before it lands.
+
+- **Test a decoder against something outside this repo.** A test that copies
+  the code's own reading of the bytes proves nothing (#4 read the 0x2A37 flags
+  one bit low, and its test agreed). Use the spec, a real capture with a known
+  answer, or another client's numbers, and say in the test which one it is.
+- **Pull transport decisions into small types that tests can reach.** CoreBluetooth
+  callbacks cannot run in `swift test`, so a decision made inside one never gets
+  tested (#3 re-sent every command write). Make the decision a pure value or
+  function (`CommandWriteQueue`, `ReconnectPolicy`, `NotifyPlan`), test that, and
+  keep the callback a one-line caller.
+- **A plausible number is not a match.** A value that looks like a heart rate
+  can be the high byte of something else (#2). Accept a field only after it
+  tracks a varying true value across captures, never because one reading
+  looked right.
+- **Branch on the record revision.** The same type byte carries different
+  layouts in different revisions (#1). A decoder reads the revision first and
+  refuses a revision it has not verified, rather than applying a known layout to it.
+
+Two more from #5:
+
+- **Nothing the strap frees may vanish.** Anything the history ack releases
+  must reach the app, decoded or raw. A record Gosling cannot read is handed over
+  as `.unparsedRecord`, never skipped.
+- **Assume the app gets suspended.** A timer stops while iOS suspends the app.
+  Anything that must happen while the app sleeps has to be something
+  CoreBluetooth holds for us (a pending connect), not an `asyncAfter`.
 
 ## What Gosling is not
 

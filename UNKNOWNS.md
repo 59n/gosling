@@ -12,14 +12,22 @@ strap, firmware 50.44.1.0.
   statistics. *Remaining:* the per-burst u16
   pair at @19-20 (constant within a burst, different between bursts) and
   the four raw bytes @75/@79/@81/@82.
-- **The rev-21 raw record's axis order.** On this strap `armRawStream()`
-  delivers revision-21 records, not the revision-17 layout other clients
-  describe: a 20-byte header, then six fixed 100-element arrays separated
-  by 12 bytes of metadata (100, 100, 517, 0, 0, 0). The block statistics
-  split three accelerometer-like axes (one rides near-constant: gravity)
-  from three gyroscope-like axes (small values around zero). *Remaining:*
-  the axis order inside each group and the third metadata field (517).
-  *Settled by:* a capture with known strap orientation.
+- **The rev-21 raw record's accelerometer.** Settled for the accelerometer:
+  on this strap `armRawStream()` delivers revision-21 records (not the
+  revision-17 layout other clients describe), 1232 bytes: a 20-byte header,
+  three i16-LE accelerometer arrays of 100 samples at record offsets 20,
+  220 and 420, 12 bytes of metadata at 620 (100, 99, 517, 0, 0, 0), then
+  three gyroscope arrays from 632. Accelerometer counts are 4096 per g
+  (the ICM-45686's ±8 g range), and the three arrays are x, y, z in the
+  same order and sign as `HistoricalRecord.gravity`: over 216 seconds of a
+  worn strap (2026-12-15), each record's mean / 4096 matched the stored
+  gravity of the same strap second with an RMS error of 0.0007 g (max
+  0.009 g); every other axis order or sign was 0.44 g or worse, and one
+  second off was 0.19 g. So the stored gravity is the per-second mean of
+  this stream. Claim by noah (@allen3clix), checked here on our own
+  captures. *Remaining:* the gyroscope's axis order and unit, the two
+  sample counts in the metadata (100 and 99 here), and the third field
+  (517). *Settled by:* a capture with a known rotation.
 - **When the raw stream flows.** Of the arm writes, write 106 is the
   one the stream depends on (ten bisection runs: every run carrying it
   streamed, every run without it was silent). The stream also needs the

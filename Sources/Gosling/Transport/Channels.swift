@@ -78,4 +78,18 @@ public enum Channel {
     /// Manufacturer Name (0x2A29), inside ``deviceInformationService``.
     /// Observed "WHOOP Inc.".
     public static var manufacturerName: CBUUID { CBUUID(string: "2A29") }
+
+    /// The STANDARD Bluetooth Battery service (0x180F): the strap's state
+    /// of charge, in the fields the Bluetooth SIG defined. Read on every
+    /// connect and subscribed for live updates with plain GATT reads —
+    /// readable unbonded, and gosling sends no command for it. The result
+    /// lands on ``Strap/batteryLevel``. The hello carries a battery figure
+    /// too (``Hello/batteryPercent``), but only once per connect; this one
+    /// keeps updating during the link.
+    public static var batteryService: CBUUID { CBUUID(string: "180F") }
+
+    /// Battery Level (0x2A19), inside ``batteryService``. One byte, 0 to
+    /// 100 percent. Subscribe with notify and read once on connect; every
+    /// notification carries the current level.
+    public static var batteryLevel: CBUUID { CBUUID(string: "2A19") }
 }

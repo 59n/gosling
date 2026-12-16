@@ -373,7 +373,10 @@ def synthetic_ecg():
     # zero-sample 0x10 frame (the AFE buffer had not filled), a content
     # 0x10 frame (245 samples, mid-buffer catch), and a 0x11
     # filtered-ECG frame.
-    hello_cmd = frame([0x23, 0x00, 0x91, 0x03, 0x2D, 0x35, 0x90], to_strap=True)
+    # Payload is [0x23, 0x00, 0x91, 0x03]; the frame() helper computes the
+    # CRC32 tail itself (the captured hello's 2d 35 90 62), so the payload
+    # must NOT carry CRC bytes.
+    hello_cmd = frame([0x23, 0x00, 0x91, 0x03], to_strap=True)
 
     # The hello reply, byte-shaped like the capture's: echoed seq,
     # result success, then the strap's identity block (firmware u32,

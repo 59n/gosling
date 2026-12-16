@@ -5,27 +5,38 @@ import XCTest
 /// destructive or memory-writing is reachable from an app. The raw
 /// ``Strap/send(command:params:seq:)`` write is internal, so the only
 /// commands an app can send are the curated ones below. This test scans
-/// the transport sources and fails the moment a new `public func`
-/// appears on `Strap` that is not on the list, forcing a deliberate
-/// decision instead of a silent widening.
+/// EVERY Swift file under Sources/Gosling and fails the moment a new
+/// `public func` appears inside a ``Strap`` declaration (the class itself
+/// or an `extension Strap` block) that is not on the list, forcing a
+/// deliberate decision instead of a silent widening.
 final class PublicSurfaceTests: XCTestCase {
 
-    /// Every `public func` in the Strap transport files, by name.
+    /// Every `public func` on `Strap` anywhere in the package, by name.
     /// The CoreBluetooth delegate methods are here because the delegate
     /// conformance itself is public; they carry no strap commands.
     private let allowedNames: Set<String> = [
         // Lifecycle
         "connect", "disconnect",
         // Curated commands (the harmless-by-construction surface)
-        "armRealtimeHR", "armRawStream", "armWrites", "stopRawStream",
+        "armRealtimeHR", "disarmRealtimeHR", "armRawStream", "armWrites", "stopRawStream",
         "toggleLiveSteps", "syncHistory", "setClock",
         // Curated ECG commands (Strap+Ecg.swift), plus the pure plans
         "selectEcgWrist", "setEcgFiltered", "setEcgRawSave",
         "controlEcg", "abortHistoricalTransmits",
         "ecgStartPlan", "ecgRestartPlan", "ecgStopPlan",
+        // Haptics (Protocol/Haptics.swift): fire and silence the motor
+        "buzz", "stopBuzz",
+        // Firmware alarm (Protocol/Alarm.swift): arm, read, run, disarm
+        "armAlarm", "readArmedAlarm", "runAlarm", "disarmAlarm",
         // CoreBluetooth delegate callbacks
         "centralManagerDidUpdateState", "centralManager", "peripheral",
     ]
+
+    /// How many files must contribute at least one `Strap` declaration span
+    /// (Strap.swift, Strap+Commands.swift, Strap+Ecg.swift,
+    /// Strap+CoreBluetooth.swift, Haptics.swift, Alarm.swift): a scan that
+    /// finds nothing is a broken scan, not a clean one.
+    private let minimumFilesWithStrapSpans = 6
 
     private func packageRoot() -> URL {
         URL(fileURLWithPath: #filePath)
@@ -34,11 +45,45 @@ final class PublicSurfaceTests: XCTestCase {
             .deletingLastPathComponent()   // package root
     }
 
-    private func publicFuncNames(in fileName: String) throws -> Set<String> {
-        let url = packageRoot()
-            .appendingPathComponent("Sources/Gosling/Transport")
-            .appendingPathComponent(fileName)
-        let source = try String(contentsOf: url, encoding: .utf8)
+    /// Whether a line opens a `Strap` declaration span: an `extension Strap`
+    /// block (the line starts with `extension Strap` followed by a space,
+    /// `{` or `:`; `extension StrapBrowser` does NOT count) or a
+    /// `class Strap` declaration.
+    private func opensStrapSpan(_ line: String) -> Bool {
+        if line.hasPrefix("extension Strap") {
+            let next = line.dropFirst("extension Strap".count).first
+            return next == " " || next == "{" || next == ":"
+        }
+        if let range = line.range(of: "class Strap") {
+            let next = line[range.upperBound...].first
+            return next == " " || next == "{" || next == ":"
+        }
+        return false
+    }
+
+    /// The text of every `Strap` declaration span in one file: from the
+    /// opening line to the next line that is exactly `}` (the declaration's
+    /// own closing brace, at column zero; nested braces are indented).
+    private func strapSpanTexts(in source: String) -> [String] {
+        var spans: [String] = []
+        var openLine: String?
+        for line in source.components(separatedBy: "\n") {
+            if let current = openLine {
+                if line == "}" {
+                    spans.append(current)
+                    openLine = nil
+                } else {
+                    openLine = current + "\n" + line
+                }
+            } else if opensStrapSpan(line) {
+                openLine = line
+            }
+        }
+        return spans
+    }
+
+    /// Every `public func` name in one chunk of source text.
+    private func publicFuncNames(in source: String) throws -> Set<String> {
         let pattern = #"public (?:nonisolated )?(?:static )?func (?<name>\w+)"#
         var names = Set<String>()
         for match in source.matches(of: try Regex(pattern)) {
@@ -51,9 +96,24 @@ final class PublicSurfaceTests: XCTestCase {
 
     func testPublicStrapFuncsAreExactlyTheAllowList() throws {
         var found = Set<String>()
-        for file in ["Strap.swift", "Strap+Commands.swift", "Strap+Ecg.swift", "Strap+CoreBluetooth.swift"] {
-            found.formUnion(try publicFuncNames(in: file))
+        var filesWithStrapSpans = Set<String>()
+        let sources = packageRoot().appendingPathComponent("Sources/Gosling")
+        guard let enumerator = FileManager.default.enumerator(at: sources,
+                                                              includingPropertiesForKeys: nil) else {
+            return XCTFail("cannot enumerate \(sources.path)")
         }
+        for case let url as URL in enumerator where url.pathExtension == "swift" {
+            let source = try String(contentsOf: url, encoding: .utf8)
+            let spans = strapSpanTexts(in: source)
+            guard !spans.isEmpty else { continue }
+            filesWithStrapSpans.insert(url.lastPathComponent)
+            for span in spans {
+                found.formUnion(try publicFuncNames(in: span))
+            }
+        }
+        XCTAssertGreaterThanOrEqual(filesWithStrapSpans.count, minimumFilesWithStrapSpans,
+                                    "the scan found Strap declarations in too few files: "
+                                    + "\(filesWithStrapSpans.sorted()); a broken scan must not pass")
         XCTAssertEqual(found, allowedNames,
                        "a public func appeared that is not on the allow-list: "
                        + "decide whether an app should reach it, then update "

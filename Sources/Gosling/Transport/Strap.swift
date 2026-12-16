@@ -91,9 +91,15 @@ import Foundation
     /// arrived (the model number is the deciding field).
     public var onDeviceInfo: ((DeviceInfo) -> Void)?
 
-    /// Whether the strap reconnects by itself after a drop, after the
-    /// measured ``LinkEtiquette/reconnectCooldown`` (30 seconds: shorter
-    /// cooldowns buy a link that accepts writes and answers nothing).
+    /// Whether the strap reconnects by itself after a drop.
+    ///
+    /// The measured ``LinkEtiquette/reconnectCooldown`` (30 seconds: shorter
+    /// cooldowns buy a link that accepts writes and answers nothing) is
+    /// waited only when the dropped link was up for less than the cooldown,
+    /// or never came up: that is the fast-cycle pattern it was measured for.
+    /// A link that was up at least the cooldown reconnects immediately with
+    /// a pending connect, which has no timeout and wakes a suspended app
+    /// when the strap is back (see `ReconnectPolicy`).
     ///
     /// Default true. The reconnection re-runs the hello handshake, so
     /// ``onHello`` fires again on the fresh session. Set false to drive
@@ -125,6 +131,18 @@ import Foundation
     /// fields fill in as the reads land (``onDeviceInfo`` fires per
     /// field); nil between connects and after a drop.
     public internal(set) var deviceInfo: DeviceInfo?
+
+    /// The strap's state of charge in percent, from the standard Battery
+    /// service (0x180F, Battery Level 0x2A19), read and subscribed on every
+    /// connect with plain GATT reads. nil until the first read lands, and
+    /// nil again after a disconnect. The hello carries a battery figure too
+    /// (``Hello/batteryPercent``) but only once per connect; this one keeps
+    /// updating during the link.
+    public internal(set) var batteryLevel: Int?
+
+    /// Called on every Battery Level read and every notification (0x2A19):
+    /// the current state of charge in percent, 0 to 100.
+    public var onBatteryLevel: ((Int) -> Void)?
 
     /// Called for every line of text the debug console emits. The channel is
     /// internal by design: users get the console's knowledge baked into the
@@ -160,11 +178,14 @@ import Foundation
         /// The GATT link is up. The hello handshake follows automatically;
         /// ``onHello`` is the moment the strap's identity is known.
         case connected
-        /// The link dropped and the measured reconnect cooldown
-        /// (``LinkEtiquette/reconnectCooldown``, 30s) is running. The
-        /// associated value is the seconds until the reconnect fires.
-        /// Only when ``autoReconnect`` is true; a drop with it false is
-        /// just ``disconnected`` with the error on ``onDisconnect``.
+        /// The link dropped, it was up for less than the measured reconnect
+        /// cooldown (``LinkEtiquette/reconnectCooldown``, 30s), and the
+        /// cooldown is running before the reconnect. The associated value is
+        /// the seconds until the reconnect fires. A link that was up at least
+        /// the cooldown reconnects at once instead (no ``reconnecting``
+        /// phase; see `ReconnectPolicy`). Only when ``autoReconnect`` is
+        /// true; a drop with it false is just ``disconnected`` with the
+        /// error on ``onDisconnect``.
         case reconnecting(after: TimeInterval)
         /// The connect attempt failed outright (no answer, peripheral
         /// gone). The associated value is the error's description. A
@@ -245,11 +266,22 @@ import Foundation
     var manuallyDisconnected = false
     var wantedIdentifier: String?
     var wantedPeripheral: CBPeripheral?
-    /// The most recent command write's bytes, kept so ``didWriteValueFor`` can
-    /// retry a refused write fire-and-forget. Writes go out in order, so by the
-    /// time an acknowledgement (or refusal) arrives this is the write that just
-    /// went out.
-    var lastCommandWrite: Data?
+    /// When this link came up, nil between links. The drop handler measures
+    /// the link's lifetime from it to decide the reconnect policy
+    /// (``ReconnectPolicy``): a link that was up at least the cooldown
+    /// reconnects at once, a short-lived one waits.
+    var linkUpAt: Date?
+    /// True while the current link came back from an iOS state restoration
+    /// rather than a fresh connect. Restored subscriptions can be stale
+    /// (claiming notifying while delivering nothing), so the subscription
+    /// pass uses ``NotifyPlan`` on it: one off-then-on cycle per notifying
+    /// characteristic.
+    var restoredLink = false
+    /// The command writes awaiting their acknowledgement, in send order:
+    /// ``CommandWriteQueue`` lets ``didWriteValueFor`` retry only the payload
+    /// a callback refused, instead of re-sending the last command on every
+    /// callback (issue #3). Reset wherever the link is torn down.
+    var commandWrites = CommandWriteQueue()
     var nextSeq: UInt8 = 0
     /// Frames that arrived on a frame channel but failed the parse (bad CRC,
     /// length mismatch, unknown type or routing). Counted and preview-logged
@@ -294,7 +326,8 @@ import Foundation
     /// Sends a command to the strap, framed and CRC'd.
     ///
     /// Internal on purpose: the public surface is the curated methods
-    /// only (``armRealtimeHR()``, ``armRawStream(members:)``,
+    /// only (``armRealtimeHR()``, ``disarmRealtimeHR()``,
+    /// ``armRawStream(members:)``,
     /// ``toggleLiveSteps(on:)``, ``syncHistory()``, the alarm and haptic
     /// commands, ``setClock(to:)``, the ECG commands
     /// ``selectEcgWrist(_:)``, ``setEcgFiltered(on:)``,
@@ -316,7 +349,7 @@ import Foundation
         let useSeq = seq ?? nextSeq
         nextSeq = nextSeq &+ 1
         let frame = Frame.build(command: command, params: params, seq: useSeq)
-        lastCommandWrite = Data(frame)
+        commandWrites.sent(Data(frame))
         onLog?("→ command 0x\(String(command, radix: 16, uppercase: true)) seq \(useSeq)"
             + (params.isEmpty ? "" : " [\(params.map { String($0, radix: 16, uppercase: true) }.joined(separator: " "))]")
             + " (\(frame.count) bytes)")
@@ -336,9 +369,11 @@ import Foundation
         writeChar = nil
         consoleInChar = nil
         pendingConsoleWrites = []
+        commandWrites.reset()
         helloSent = false
         clockedThisLink = false
         deviceInfo = nil
+        batteryLevel = nil
         setPhase(.disconnected)
     }
 

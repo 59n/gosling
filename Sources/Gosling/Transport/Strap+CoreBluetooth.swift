@@ -84,9 +84,16 @@ extension Strap: CBCentralManagerDelegate {
         writeChar = nil
         consoleInChar = nil
         pendingConsoleWrites = []
+        commandWrites.reset()
         helloSent = false
         clockedThisLink = false
+        linkUpAt = Date()
+        // The subscriptions iOS restored can be stale (claiming notifying
+        // while delivering nothing), so this link's subscription pass runs
+        // the off-then-on cycle (NotifyPlan).
+        restoredLink = true
         deviceInfo = DeviceInfo()   // fresh DIS reading for this link
+        batteryLevel = nil          // fresh battery for this link
         setPhase(.connected)
         refreshBond()
         p.discoverServices(nil)
@@ -142,7 +149,10 @@ extension Strap: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             peripheral = p
             connectedIdentifier = p.identifier.uuidString
+            linkUpAt = Date()
+            restoredLink = false    // a fresh connect, not a restoration
             deviceInfo = DeviceInfo()   // fresh DIS reading for this link
+            batteryLevel = nil          // fresh battery for this link
             setPhase(.connected)
             refreshBond()
             // Discover EVERYTHING, not just the fd4b service: asking for
@@ -164,18 +174,29 @@ extension Strap: CBCentralManagerDelegate {
     nonisolated public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
             writeChar = nil
+            commandWrites.reset()
             helloSent = false
             clockedThisLink = false
+            // How long the dropped link was up, so the reconnect policy can
+            // tell a fast-cycle drop (wait the cooldown) from a settled one
+            // (connect at once, it survives suspension).
+            let lifetime = linkUpAt.map { Date().timeIntervalSince($0) }
+            linkUpAt = nil
+            restoredLink = false
             deviceInfo = nil
+            batteryLevel = nil
             historySession?.noteLinkDropped()
             onDisconnect?(error)
-            scheduleReconnect()
+            scheduleReconnect(linkLifetime: lifetime)
         }
     }
 
-    /// Schedules the post-drop reconnect: same peripheral object, the
-    /// measured cooldown first.
-    @MainActor private func scheduleReconnect() {
+    /// Schedules the post-drop reconnect: same peripheral object. A link
+    /// that was up at least the measured cooldown reconnects immediately
+    /// with a pending connect (no timeout, survives app suspension); a
+    /// short-lived link (or one that never came up) waits the cooldown
+    /// first. See ``ReconnectPolicy``.
+    @MainActor private func scheduleReconnect(linkLifetime: TimeInterval? = nil) {
         guard autoReconnect, !manuallyDisconnected, !reconnectScheduled else {
             setPhase(.disconnected)
             return
@@ -184,20 +205,35 @@ extension Strap: CBCentralManagerDelegate {
             setPhase(.failed("link dropped with no peripheral to reconnect"))
             return
         }
-        reconnectScheduled = true
-        setPhase(.reconnecting(after: LinkEtiquette.reconnectCooldown))
-        DispatchQueue.main.asyncAfter(deadline: .now() + LinkEtiquette.reconnectCooldown) { [weak self] in
-            // Runs on the main queue, the same queue everything here lives
-            // on, so no locking is needed.
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.reconnectScheduled = false
-                guard self.autoReconnect, !self.manuallyDisconnected else { return }
-                // Fresh session: hello re-fires from characteristic discovery.
-                self.helloSent = false
-                self.clockedThisLink = false
-                self.setPhase(.connecting)
-                manager.connect(peripheral)
+        switch ReconnectPolicy.step(linkLifetime: linkLifetime) {
+        case .connectNow:
+            reconnectScheduled = false
+            // Fresh session: hello re-fires from characteristic discovery.
+            helloSent = false
+            commandWrites.reset()
+            clockedThisLink = false
+            setPhase(.connecting)
+            manager.connect(peripheral)
+            if let lifetime = linkLifetime {
+                onLog?("link dropped after \(Int(lifetime))s up: connect left pending, it completes when the strap is back")
+            }
+        case .connectAfter(let wait):
+            reconnectScheduled = true
+            setPhase(.reconnecting(after: wait))
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                // Runs on the main queue, the same queue everything here lives
+                // on, so no locking is needed.
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.reconnectScheduled = false
+                    guard self.autoReconnect, !self.manuallyDisconnected else { return }
+                    // Fresh session: hello re-fires from characteristic discovery.
+                    self.helloSent = false
+                    self.commandWrites.reset()
+                    self.clockedThisLink = false
+                    self.setPhase(.connecting)
+                    manager.connect(peripheral)
+                }
             }
         }
     }
@@ -231,6 +267,14 @@ extension Strap: CBPeripheralDelegate {
             } else {
                 onLog?("NO device information service (180A) among the strap's services — the model falls back to the hello")
             }
+            // The standard Battery service carries the live state of charge.
+            // Its one characteristic (Battery Level, 0x2A19) gets discovered;
+            // the subscribe and read fire in didDiscoverCharacteristicsFor.
+            if let batt = p.services?.first(with: Channel.batteryService) {
+                p.discoverCharacteristics([Channel.batteryLevel], for: batt)
+            } else {
+                onLog?("NO battery service (180F) among the strap's services — the battery figure comes only from the hello")
+            }
         }
     }
 
@@ -244,7 +288,7 @@ extension Strap: CBPeripheralDelegate {
                 let found = service.characteristics ?? []
                 if found.contains(where: { $0.uuid == Channel.heartRateMeasurement }) {
                     for c in found where c.uuid == Channel.heartRateMeasurement {
-                        p.setNotifyValue(true, for: c)
+                        subscribe(c, on: p)
                     }
                     onLog?("subscribing to live HR (2A37) notify")
                 } else {
@@ -264,6 +308,16 @@ extension Strap: CBPeripheralDelegate {
                 }
                 return
             }
+            // The Battery service carries one characteristic we want:
+            // Battery Level (0x2A19). Subscribe for live updates AND read
+            // once now; the value arrives in didUpdateValueFor.
+            if service.uuid == Channel.batteryService {
+                for c in service.characteristics ?? [] where c.uuid == Channel.batteryLevel {
+                    subscribe(c, on: p)
+                    p.readValue(for: c)
+                }
+                return
+            }
             for c in service.characteristics ?? [] {
                 switch c.uuid {
                 case Channel.commandToStrap:
@@ -275,11 +329,11 @@ extension Strap: CBPeripheralDelegate {
                     // ride commandFromStrap, but live sensor streams, events
                     // and history records can ride any of them. Subscribe to
                     // all four; the parser drops what is not a frame.
-                    p.setNotifyValue(true, for: c)
+                    subscribe(c, on: p)
                 case Channel.consoleIn:
                     consoleInChar = c
                 case Channel.consoleOut:
-                    p.setNotifyValue(true, for: c)
+                    subscribe(c, on: p)
                 default:
                     break
                 }
@@ -312,6 +366,15 @@ extension Strap: CBPeripheralDelegate {
                 || characteristic.uuid == Channel.hardwareRevision
                 || characteristic.uuid == Channel.manufacturerName {
                 ingestDeviceInfo(characteristic.uuid, data)
+                return
+            }
+            // Battery Level is a plain standard read/notify, not a frame:
+            // one byte, 0 to 100 percent. Parse and publish when it decodes.
+            if characteristic.uuid == Channel.batteryLevel {
+                if let percent = BatteryLevel.percent(from: Array(data)) {
+                    batteryLevel = percent
+                    onBatteryLevel?(percent)
+                }
                 return
             }
             // The console speaks text, not frames: its notifications go to
@@ -390,8 +453,9 @@ extension Strap: CBPeripheralDelegate {
     }
 
     /// Write acknowledgements. A refused acknowledged write is retried
-    /// fire-and-forget: the strap sometimes rejects the write-response type
-    /// while the link is perfectly fine (measured: the console's memory
+    /// fire-and-forget, and only the refused one: accepted writes are never
+    /// sent again (issue #3). The strap sometimes rejects the write-response
+    /// type while the link is perfectly fine (measured: the console's memory
     /// read only ever landed this way, and the dogfood phone's hello write
     /// too). The refusal itself surfaces on ``onWriteRefusal`` so an app can
     /// log it.
@@ -403,17 +467,21 @@ extension Strap: CBPeripheralDelegate {
             } else {
                 onLog?("write acked on \(Self.channelLabel(characteristic.uuid))")
             }
+            // Consumed first, on every command-channel callback, so the queue stays
+            // in step even while console writes are waiting below.
+            // A refused command write (hello or any command) is retried once,
+            // fire-and-forget, with the write-response-free type the strap
+            // accepts; an accepted write is never sent again (issue #3: the
+            // retry used to re-send the last command on EVERY callback).
+            if characteristic.uuid == Channel.commandToStrap,
+               let retry = commandWrites.completed(refused: error != nil) {
+                p.writeValue(retry, for: characteristic, type: .withoutResponse)
+            }
             if !pendingConsoleWrites.isEmpty {
                 let payload = pendingConsoleWrites.removeFirst()
                 guard let consoleInChar else { return }
                 p.writeValue(payload, for: consoleInChar, type: .withoutResponse)
                 return
-            }
-            // A refused command write (hello or any command): retry the same
-            // bytes without the write response, which is the type the strap
-            // accepts.
-            if characteristic.uuid == Channel.commandToStrap, let payload = lastCommandWrite {
-                p.writeValue(payload, for: characteristic, type: .withoutResponse)
             }
         }
     }
@@ -450,8 +518,24 @@ extension Strap: CBPeripheralDelegate {
     @MainActor private func sendHelloIfReady() {
         guard !helloSent, let writeChar, let peripheral else { return }
         helloSent = true
-        lastCommandWrite = Data(Self.clientHello)
+        commandWrites.sent(Data(Self.clientHello))
         peripheral.writeValue(Data(Self.clientHello), for: writeChar, type: .withResponse)
+    }
+
+    /// Subscribes one characteristic for notifications, applying
+    /// ``NotifyPlan/notifyWrites(isNotifying:restoredLink:)``: normally a
+    /// single `setNotifyValue(true)`, but on a restored link whose
+    /// characteristic already reports notifying, an off-then-on cycle first
+    /// (the restored subscription can be stale: it claims notifying yet
+    /// delivers nothing, and a plain re-subscribe on it is a no-op).
+    @MainActor private func subscribe(_ c: CBCharacteristic, on p: CBPeripheral) {
+        let writes = NotifyPlan.notifyWrites(isNotifying: c.isNotifying, restoredLink: restoredLink)
+        if writes.count > 1 {
+            onLog?("re-subscribing \(Self.channelLabel(c.uuid)) after restore")
+        }
+        for value in writes {
+            p.setNotifyValue(value, for: c)
+        }
     }
 
     /// Stores one Device Information field into the per-link ``Strap/deviceInfo``
@@ -503,6 +587,8 @@ extension Strap: CBPeripheralDelegate {
         case "180D": return "hr-service"
         case "2A37": return "live-hr (2A37)"
         case "180A": return "dis-service"
+        case "180F": return "battery-service"
+        case "2A19": return "battery-level (2A19)"
         case "2A24": return "model-number (2A24)"
         case "2A25": return "serial-number (2A25)"
         case "2A26": return "firmware-revision (2A26)"

@@ -34,7 +34,8 @@ extension Strap {
     /// Arms the live heart-rate stream (TOGGLE_REALTIME_HR, command 3, payload 0x01).
     ///
     /// 5/MG only: the strap emits live samples only while armed, so arm it
-    /// on every connect. Call this once after a hello lands or the link sits up
+    /// while something needs live heart rate (and disarm with
+    /// ``disarmRealtimeHR()`` when nothing does). Call this once after a hello lands or the link sits up
     /// with live BPM stuck at "–" forever. Fire-and-forget like every other command write:
     /// ``didWriteValueFor`` retries it if the strap refuses the acknowledged form.
     ///
@@ -42,6 +43,19 @@ extension Strap {
     @discardableResult
     public func armRealtimeHR() -> UInt8? {
         send(command: 3, params: [0x01])
+    }
+
+    /// Disarms the live heart-rate stream (TOGGLE_REALTIME_HR, command 3,
+    /// payload 0x00): the reverse of ``armRealtimeHR()``. The strap stops
+    /// emitting live samples, which saves strap battery when no screen needs
+    /// the live BPM. Fire-and-forget like every other command write:
+    /// ``didWriteValueFor`` retries it if the strap refuses the acknowledged
+    /// form.
+    ///
+    /// - Returns: the sequence number assigned to the write, nil when not connected.
+    @discardableResult
+    public func disarmRealtimeHR() -> UInt8? {
+        send(command: 3, params: [0x00])
     }
 
     /// The canonical arm sequence: opcode -> payload, in the order the
@@ -160,7 +174,9 @@ extension Strap {
     /// The session runs the whole conversation itself (abort leftover, query
     /// range, trigger, ack every burst, finish on COMPLETE) and reports on
     /// ``HistorySync/onEvent``. Starting a second session while one is open
-    /// replaces it; the first simply stops receiving frames.
+    /// replaces it: the first is retired (its `retire()`, reported as
+    /// ``HistorySync/Event/superseded``), sends nothing more, and leaves
+    /// its un-acked records on the strap for this one.
     ///
     /// ```swift
     /// let session = strap.syncHistory()
@@ -168,6 +184,7 @@ extension Strap {
     /// ```
     @discardableResult
     public func syncHistory() -> HistorySync {
+        historySession?.retire()
         let session = HistorySync { [weak self] command, params in
             self?.send(command: command, params: params)
         }

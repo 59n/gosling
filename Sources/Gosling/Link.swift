@@ -13,6 +13,12 @@ public enum LinkEtiquette {
     /// needs roughly 30 seconds to clean up after a dropped connection.
     /// Reconnecting sooner gets you a dead link that accepts writes and
     /// answers nothing.
+    ///
+    /// The wait now applies only to a link that dropped soon after it came up
+    /// (or never came up): that is the fast-cycle pattern this measurement
+    /// covers. A link that was up at least this long reconnects immediately
+    /// with a pending connect, which survives app suspension (see
+    /// `ReconnectPolicy`).
     public static let reconnectCooldown: TimeInterval = 30
 
     /// How many console commands to pack into one BLE write.
