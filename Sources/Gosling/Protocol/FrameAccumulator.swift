@@ -14,6 +14,8 @@ public struct FrameAccumulator {
     /// Bytes received but not yet a complete frame.
     public private(set) var pending: [UInt8] = []
 
+    /// An empty accumulator. Keep one per characteristic, so fragments
+    /// from different characteristics never mix.
     public init() {}
 
     /// Append one notification's bytes; return every frame now complete.

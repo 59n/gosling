@@ -41,6 +41,10 @@ public final class StrapBrowser: NSObject {
 }
 
 extension StrapBrowser: CBCentralManagerDelegate {
+    /// Bluetooth changed state. CoreBluetooth calls this; an app never does.
+    ///
+    /// Reports the state on ``onPowerChange`` and starts scanning once
+    /// Bluetooth is on.
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         onPowerChange?(central.state)
         if central.state == .poweredOn {
@@ -51,6 +55,9 @@ extension StrapBrowser: CBCentralManagerDelegate {
         }
     }
 
+    /// A strap answered the scan. CoreBluetooth calls this; an app never does.
+    ///
+    /// Reports it on ``onStrapFound``.
     public func centralManager(
         _ central: CBCentralManager,
         didDiscover peripheral: CBPeripheral,

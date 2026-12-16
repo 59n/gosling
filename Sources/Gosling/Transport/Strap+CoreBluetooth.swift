@@ -99,6 +99,11 @@ extension Strap: CBCentralManagerDelegate {
         p.discoverServices(nil)
     }
 
+    /// Bluetooth turned on (or changed state). CoreBluetooth calls this; an app never does.
+    ///
+    /// Once Bluetooth is on and ``connect(to:)`` has named a strap, Gosling
+    /// reattaches a restored link, connects a strap iOS already knows, or
+    /// scans for it as a last resort.
     nonisolated public func centralManagerDidUpdateState(_ central: CBCentralManager) {
         MainActor.assumeIsolated {
             guard central.state == .poweredOn, let wanted = wantedIdentifier else { return }
@@ -130,6 +135,10 @@ extension Strap: CBCentralManagerDelegate {
         }
     }
 
+    /// A scan found a strap. CoreBluetooth calls this; an app never does.
+    ///
+    /// Gosling only scans when iOS has no cached record of the wanted strap.
+    /// It connects the first match and stops scanning.
     nonisolated public func centralManager(
         _ central: CBCentralManager,
         didDiscover peripheral: CBPeripheral,
@@ -145,6 +154,11 @@ extension Strap: CBCentralManagerDelegate {
         }
     }
 
+    /// The link came up. CoreBluetooth calls this; an app never does.
+    ///
+    /// Gosling resets the per-link state (device info, battery, bond) and
+    /// discovers every service, so the standard heart rate and battery
+    /// services are found next to the strap's own.
     nonisolated public func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
         MainActor.assumeIsolated {
             peripheral = p
@@ -164,6 +178,10 @@ extension Strap: CBCentralManagerDelegate {
         }
     }
 
+    /// A connect attempt failed. CoreBluetooth calls this; an app never does.
+    ///
+    /// The phase becomes ``ConnectionPhase/failed(_:)`` and ``onDisconnect`` fires
+    /// with the error.
     nonisolated public func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
             setPhase(.failed(error?.localizedDescription ?? "connect failed"))
@@ -171,6 +189,11 @@ extension Strap: CBCentralManagerDelegate {
         }
     }
 
+    /// The link dropped. CoreBluetooth calls this; an app never does.
+    ///
+    /// Gosling clears the per-link state and, when ``autoReconnect`` is on,
+    /// reconnects: at once if the link had been up for at least
+    /// ``LinkEtiquette/reconnectCooldown``, otherwise after that cooldown.
     nonisolated public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
             writeChar = nil
@@ -240,6 +263,7 @@ extension Strap: CBCentralManagerDelegate {
 }
 
 extension Strap: CBPeripheralDelegate {
+    /// The strap's services were discovered. CoreBluetooth calls this; an app never does.
     nonisolated public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
             guard error == nil else { return }
@@ -278,6 +302,11 @@ extension Strap: CBPeripheralDelegate {
         }
     }
 
+    /// A service's characteristics were discovered. CoreBluetooth calls this; an app never does.
+    ///
+    /// Gosling subscribes to every notify characteristic, reads the device
+    /// information and battery values, and sends the hello once the command
+    /// characteristic is ready.
     nonisolated public func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         MainActor.assumeIsolated {
             guard error == nil else { return }
@@ -342,6 +371,11 @@ extension Strap: CBPeripheralDelegate {
         }
     }
 
+    /// A notification or read arrived. CoreBluetooth calls this; an app never does.
+    ///
+    /// Standard heart rate and battery values are decoded directly; every
+    /// other notification goes through a ``FrameAccumulator`` and out as
+    /// whole frames.
     nonisolated public func peripheral(_ p: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
             // Every notification is also a chance to re-read the bond

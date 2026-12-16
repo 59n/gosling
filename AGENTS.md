@@ -115,7 +115,7 @@ The site does not rebuild by itself. It is a prebuilt copy on the
 docs change that reaches public `main`:
 
 1. Build it (macOS, from the package root, zero warnings expected):
-   `swift package --allow-writing-to-directory ./site generate-documentation --target Gosling --disable-indexing --transform-for-static-hosting --hosting-base-path gosling --output-path ./site`
+   `swift package --allow-writing-to-directory ./site generate-documentation --target Gosling --experimental-skip-synthesized-symbols --disable-indexing --transform-for-static-hosting --hosting-base-path gosling --output-path ./site`
 2. Copy `site/` into a checkout of `gh-pages`, keeping two files the
    build does not make: an empty `.nojekyll`, and the root `index.html`,
    which only redirects to `documentation/gosling/`.

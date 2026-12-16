@@ -77,11 +77,23 @@ public struct Frame: Equatable, Sendable {
         case consoleLog = 0x32
     }
 
-    /// The result byte of a response.
+    /// The result byte of a response: the second parameter byte, right
+    /// after the echoed sequence number.
+    ///
+    /// A byte outside these four values decodes as ``failure``.
     public enum Result: UInt8, Sendable {
+        /// `0x00`: the strap took the command and could not carry it out.
         case failure = 0
+        /// `0x01`: done. The response body, if any, is the answer.
         case success = 1
+        /// `0x02`: an interim "not yet". The real answer follows as a
+        /// second response with the same echoed sequence number. The
+        /// hello (`0x91`) and GET_DATA_RANGE (`0x22`) are answered this
+        /// way in 626 of 628 captures, so a client must wait for the
+        /// second reply rather than treat this one as the answer.
         case pending = 2
+        /// `0x03`: the strap does not know this command. The 4.0's
+        /// haptics command (79) gets this from a 5.0 or MG.
         case unsupported = 3
     }
 

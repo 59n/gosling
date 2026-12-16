@@ -44,8 +44,12 @@ public enum LinkEtiquette {
     /// - `deepSleep`: long off-wrist. Writes do not even land. Only a wrist
     ///   shake or a `blueutil` power cycle revives it.
     public enum StrapState: String, Sendable {
+        /// Worn and sensing: answers everything.
         case awake
+        /// Off the wrist for a short while: takes writes, answers nothing.
         case halfAsleep
+        /// Off the wrist for a long while: writes do not land. A wrist
+        /// shake brings it back.
         case deepSleep
     }
 }
