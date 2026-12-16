@@ -23,7 +23,8 @@ enum HistoricalTestBytes {
         tempAux2: Int16 = 332,
         skinTemp: UInt16 = 3305,
         sleepByte: UInt8 = 0x01,
-        spo2: UInt8 = 0
+        spo2: UInt8 = 0,
+        stepCounter: UInt16 = 0
     ) -> [UInt8] {
         var p = [UInt8](repeatElement(0, count: 112))
         func put32(_ v: UInt32, _ off: Int) {
@@ -51,6 +52,7 @@ enum HistoricalTestBytes {
         putFloat(gravity.0, 45)
         putFloat(gravity.1, 49)
         putFloat(gravity.2, 53)
+        put16(stepCounter, 57)
         p[63 - 8] = activity
         put16(UInt16(bitPattern: tempAux1), 69)
         put16(UInt16(bitPattern: tempAux2), 71)

@@ -52,12 +52,13 @@ final class Overnight20261215FixtureTests: XCTestCase {
         }
     }
 
-    /// The SpO2 burst's head and tail: the head converges (20, outside
-    /// the plausible 85...100 band), the tail settles (100). Both are
-    /// the strap's own bytes at @82, exposed via `sleepSpO2`.
+    /// The SpO2 burst's head and tail: the head carries a status code
+    /// (20, outside 70...100), the tail a percentage (100). Both are
+    /// the strap's own bytes at @82; only the percentage decodes.
     func testSpO2BurstHeadConvergesAndTailSettles() throws {
         let recs = try records()
-        XCTAssertEqual(recs[2].sleepSpO2, 20, "burst head must carry the converging value")
+        XCTAssertNil(recs[2].sleepSpO2, "burst head: 20 is a status code, not a percentage")
+        XCTAssertEqual(recs[2].spo2Candidate, 20)
         XCTAssertEqual(recs[3].sleepSpO2, 100, "burst tail must carry the settled reading")
         XCTAssertNil(recs[0].sleepSpO2, "awake record: the estimator is idle, @82 must be 0")
         XCTAssertNil(recs[4].sleepSpO2)

@@ -3,8 +3,9 @@ import XCTest
 
 /// The blood-oxygen byte (frame offset 82) and its decoded view.
 /// Attested by the Dec 15 overnight wear: the byte fills only inside
-/// the sleep window, as 30-record bursts at a 20-minute cadence, and
-/// the burst tail carries the plausible reading.
+/// the sleep window, as 30-record bursts at a 20-minute cadence. Bytes
+/// outside 70...100 are status codes (issue #6), so only percentages
+/// decode.
 final class HistoricalSpO2Tests: XCTestCase {
     private func record(_ payload: [UInt8]) throws -> HistoricalRecord {
         let frame = makeTestFrame(payload: payload)
@@ -28,12 +29,27 @@ final class HistoricalSpO2Tests: XCTestCase {
         XCTAssertEqual(record.sleepSpO2, 99)
     }
 
-    /// A convergence-head value (e.g. 132, an oscillation the estimator
-    /// passes through before settling): sleepSpO2 ships the raw byte,
-    /// the tail-reading rule belongs to the integrator, documented on
-    /// the property.
-    func testConvergenceHeadShipsRaw() throws {
-        let record = try record(HistoricalTestBytes.payload(spo2: 132))
-        XCTAssertEqual(record.sleepSpO2, 132)
+    /// Status codes seen inside bursts (on our strap and a second one):
+    /// not percentages, so nil, with the raw byte kept.
+    func testStatusCodesDecodeNil() throws {
+        for code: UInt8 in [2, 4, 8, 16, 20, 32, 128, 132, 136, 144, 160, 168] {
+            let record = try record(HistoricalTestBytes.payload(spo2: code))
+            XCTAssertNil(record.sleepSpO2, "status code \(code)")
+            XCTAssertEqual(record.spo2Candidate, code)
+        }
+    }
+
+    /// The edges of the percentage range.
+    func testPercentageRangeEdges() throws {
+        XCTAssertEqual(try record(HistoricalTestBytes.payload(spo2: 70)).sleepSpO2, 70)
+        XCTAssertEqual(try record(HistoricalTestBytes.payload(spo2: 100)).sleepSpO2, 100)
+        XCTAssertNil(try record(HistoricalTestBytes.payload(spo2: 69)).sleepSpO2)
+        XCTAssertNil(try record(HistoricalTestBytes.payload(spo2: 101)).sleepSpO2)
+    }
+
+    /// The step counter at frame offsets 57-58, u16 LE.
+    func testStepCounterDecodes() throws {
+        let record = try record(HistoricalTestBytes.payload(stepCounter: 0x0CD4))
+        XCTAssertEqual(record.stepCounter, 3284)
     }
 }

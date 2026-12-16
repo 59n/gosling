@@ -15,10 +15,9 @@ import Foundation
 ///
 /// The bytes with no attested meaning: the head flags (@19..21), the
 /// cardiac/status block (@33..40), the three status words (@75..80), the
-/// SpO2 candidate (@82), the marker-and-optical tail (@104..119) and the
-/// two unknown words (@57..62). They ship raw as ``undecodedTail`` plus
-/// the named raw words below, so nothing is hidden and nothing is
-/// invented. See UNKNOWNS.md.
+/// marker-and-optical tail (@104..119) and the unknown words (@59..62).
+/// They ship raw as ``undecodedTail`` plus the named raw words below, so
+/// nothing is hidden and nothing is invented. See UNKNOWNS.md.
 public struct HistoricalRecord: Equatable, Sendable {
     // MARK: - Nested types
 
@@ -199,7 +198,10 @@ public struct HistoricalRecord: Equatable, Sendable {
 
     /// Skin temperature, degrees Celsius: u16 at frame offset 73,
     /// divided by 100. Attested: the captures span 22.4...36.3 °C (~30.6 worn, ~22.5 in
-    /// ambient air).
+    /// ambient air). The unit is also checked from outside: on a second
+    /// strap (issue #6), the median over each night's `asleep` records
+    /// matched the nightly skin temperature the strap maker's app reports
+    /// within about 0.06 °C on average over 10 nights, with no offset.
     public let skinTemperature: Float
 
     /// The wear and sleep state byte (frame offset 81), unpacked. See
@@ -208,9 +210,21 @@ public struct HistoricalRecord: Equatable, Sendable {
 
     // MARK: - Named raw fields
 
-    /// A u16 LE word at frame offsets 57-58, raw. The captures span 0...727 and are NOT monotonic across a walk, so it
-    /// is not a step counter. Meaning unpinned.
-    public let unknownWord57: UInt16
+    /// The strap's running step counter: u16 LE at frame offsets 57-58.
+    ///
+    /// It counts up while the wearer walks and resets to 0 now and then,
+    /// so a step total is the sum of the rises, never last minus first.
+    /// In a timed walk (2026-12-16) it rose by 198 over about 200
+    /// hand-counted steps and stayed flat while standing. Across all our
+    /// captures (56,693 records) it reset 33 times, always to 0, most
+    /// often in the second the heart rate drops to 0 as the strap comes
+    /// off; issue #6 saw the same on a second strap (a drop after taking
+    /// the strap off and on).
+    public let stepCounter: UInt16
+
+    /// The step counter's old name, from before it was pinned.
+    @available(*, deprecated, renamed: "stepCounter")
+    public var unknownWord57: UInt16 { stepCounter }
 
     /// A u16 LE word at frame offsets 59-60, raw. Capture values cluster
     /// per session (121, 184, 166...) and look cadence-ish, but nothing
@@ -240,28 +254,31 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// consistent with the second write lagging the estimator's fill.
     public let heartRateAlt: UInt8
 
-    /// The SpO2 byte (frame offset 82), raw. The Dec 14 captures held it at
-    /// constant 0 (those nights never reached the sleep state that
-    /// measures it). See ``sleepSpO2`` for the decoded view.
+    /// The SpO2 byte (frame offset 82), raw: 0 while no measurement runs,
+    /// a percentage in 70...100, or a status code (see ``sleepSpO2``).
     public let spo2Candidate: UInt8
 
     /// The blood-oxygen percentage the strap measured this second: the
-    /// @82 byte when the estimator is running, nil while it is not
-    /// (0 = no measurement this second).
+    /// @82 byte when it holds a percentage (70...100), nil otherwise.
     ///
-    /// Attested by the Dec 15 overnight wear (24,623 records, wearer's
-    /// lights-out written down at 05:28): every nonzero reading falls
-    /// inside the sleep window, zero while awake, arriving as bursts of
-    /// exactly 30 consecutive records at a steady 20-minute cadence
-    /// (05:57, 06:17, 06:37 ...). Each burst opens with the estimator
-    /// converging (20, 132, 128, 4 ... values outside 85...100 appear
-    /// in the first seconds) and settles on a plausible reading
-    /// (88...100, mostly 98...100) by the burst's tail. So a single
-    /// record's byte is only trustworthy once the burst has settled;
-    /// an integrator wanting one number per window should read the
-    /// tail, not the head.
+    /// The strap measures only while its sleep state is `asleep`: bursts
+    /// of exactly 30 consecutive records every 20 minutes, the first one
+    /// 19.6 minutes after the state turns `asleep` (both latches in our
+    /// Dec 15 overnight; 8 of 10 nights on a second strap, issue #6). No
+    /// awake record has ever carried a value (360 of 360 here, 8,490 of
+    /// 8,490 over 13 nights there).
+    ///
+    /// Inside a burst, bytes outside 70...100 are status codes, not
+    /// percentages: 2, 4, 8, 16, 32, 128, 136, 144, 160, 168 and the like,
+    /// sometimes for a whole burst. 86 of our 360 burst bytes were such
+    /// codes; they are nil here and stay readable as ``spo2Candidate``.
+    ///
+    /// For one number per night, average the non-nil values inside the
+    /// sleep window: on the second strap that mean matched the strap
+    /// maker's own nightly SpO2 figure to 0.09 points on average over
+    /// 10 nights (largest error 0.27).
     public var sleepSpO2: UInt8? {
-        spo2Candidate == 0 ? nil : spo2Candidate
+        (70...100).contains(spo2Candidate) ? spo2Candidate : nil
     }
 
     /// The optical baseline pair (frame offsets 106-107): the two u8
@@ -301,8 +318,8 @@ public struct HistoricalRecord: Equatable, Sendable {
 
     /// Every byte of this record with no attested meaning, in frame
     /// order: the head flags (@19..21), the cardiac/status block
-    /// (@33..40), the three status words (@75..80), the SpO2 candidate
-    /// (@82), the unknown words (@57..62), and the whole tail
+    /// (@33..40), the three status words (@75..80), the SpO2 byte
+    /// (@82), the step counter and unknown words (@57..62), and the whole tail
     /// (@83..119: zero padding, the constant 0x01 marker at @104, the
     /// optical pairs, the trailing float).
     ///
@@ -349,7 +366,7 @@ public struct HistoricalRecord: Equatable, Sendable {
             onWrist: packed & 0x03,
             wakeQuality: (packed >> 2) & 0x03)
 
-        self.unknownWord57 = Frame.le16(bytes, 57)
+        self.stepCounter = Frame.le16(bytes, 57)
         self.unknownWord59 = Frame.le16(bytes, 59)
         self.cardiacFlags = bytes[33]
         self.hrQualityFlags = bytes[36]
@@ -364,7 +381,7 @@ public struct HistoricalRecord: Equatable, Sendable {
         var tail: [UInt8] = []
         tail += Array(bytes[19..<22])     // head flags
         tail += Array(bytes[33..<41])     // cardiac + status block
-        tail += Array(bytes[57..<63])     // unknown words 57/59 + @61
+        tail += Array(bytes[57..<63])     // step counter 57, unknown word 59, @61
         tail += Array(bytes[75..<83])     // status words + SpO2 candidate
         tail += Array(bytes[83..<120])    // padding, marker, optical, trailing float
         self.undecodedTail = tail

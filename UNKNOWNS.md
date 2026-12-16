@@ -39,21 +39,25 @@ strap, firmware 50.44.1.0.
   the link off, the next drain brought every second back at a steady
   1 record/s. One 7.7-minute gap matched a shower: recording pauses in
   water, as it does off-wrist.
-- **The status-word block @75..80.** Two regularities are pinned: @79 ==
-  178 marks exactly the records inside an SpO2 measurement (360/360 both
-  ways; 6 otherwise), with @78/@80 flipping in the same records; and the
-  pair (@75, @76) = (96, 7) appears only in asleep/up records. *Remaining:*
-  what the words encode beyond that.
+- **The status-word block @75..80.** Pinned: @79 marks exactly the records
+  inside an SpO2 burst (178 here, 360/360 both ways; 98 on a second strap,
+  issue #6; 6 otherwise on both), with @78/@80 flipping in the same
+  records. @75..76 is a u16 in steps of 16 that follows how the strap sits
+  (wrist, bicep band, band tension; issue #6), so the asleep-only (96, 7)
+  pair seen here is a typical wrist value, not a sleep marker.
+  *Remaining:* the exact meaning of @75 (drive current or a fit level) and
+  of @77..80, and why the @79 marker differs between straps.
 - **The undecoded tails.** These stay raw on purpose: the historical head
   flags (@19..21), the cardiac/status block (@33..40), the status words
-  (@75..80), the unknown words (@57..62; @57 is not a step counter, it is
-  non-monotonic across a walk), and the trailing float (@113..116: on an
+  (@75..80), the unknown words (@59..62; @57 is the step counter, which
+  resets to 0), and the trailing float (@113..116: on an
   overnight wear it runs -5.29..-1.89 and climbs with HR, corr 0.62, about
   0.02 per BPM; weaker with motion, corr 0.33; not a temperature).
-- **The SpO2 cadence.** `HistoricalRecord.sleepSpO2` is settled: bursts of
-  exactly 30 records every 20 minutes inside the sleep window, converging
-  in the first seconds and settling by the tail. *Remaining:* what sets the
-  20-minute cadence, and whether a strap ever measures while awake.
+- **The SpO2 status codes.** `HistoricalRecord.sleepSpO2` is settled:
+  bursts of exactly 30 records every 20 minutes, the first 19.6 minutes
+  after the sleep state turns asleep, never while awake (two straps,
+  issue #6). Values outside 70...100 are status codes. *Remaining:* what
+  each code means (they look like bit flags: 2, 4, 8, 16, 32, 128 ...).
 - **The revision-22 blob.** Marker 0x16 records have golden bytes and a
   pinned head; the blob's stable fields are pinned (see
   `PublishedRecord`). *Remaining:* the varying fields (a u32 counter, a
@@ -68,6 +72,10 @@ strap, firmware 50.44.1.0.
   contact.
 
 ## The event codes
+
+- **Battery pack (0x6d).** Layout reported from a strap with a pack
+  (issue #6), see the protocol reference. *Remaining:* the two bytes at
+  @45..46, and a capture with a pack on our own strap.
 
 - **Named codes.** 0x01 error, 0x03 battery level (state of charge x10,
   millivolts, charge bit), 0x09 / 0x0a on-body

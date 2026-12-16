@@ -62,7 +62,7 @@ One JSON file per session:
 | `r22-records-20261215.json` | A history sync carrying revision-22 records (marker 0x16): the first three of a 309-frame drain. |
 | `synthetic-historical-record.json` | Synthetic twin of the Dec 14 night capture: a two-RR night record (HR 58) and a no-beat off-wrist record. |
 | `synthetic-realtime-ppg.json` | Synthetic twin of the Dec 14 night optical bursts: full 24-sample PPG bursts from two different bursts, showing the per-burst-constant raw pair differs between them. |
-| `synthetic-sleep-stages.json` | Synthetic twin of the Dec 15 overnight wear: six 0x12 records through the written-down sleep schedule, including the SpO2 estimator's converging-then-settling burst. |
+| `synthetic-sleep-stages.json` | Synthetic twin of the Dec 15 overnight wear: six 0x12 records through the written-down sleep schedule, including an SpO2 burst's status-code head (20) and percentage tail (100). |
 | `synthetic-ecg.json` | Synthetic twin of the Dec 15 finger-on ECG capture: the hello exchange, a zero-sample 0x10 frame, a 245-sample content frame, and a 0x11 filtered-ECG frame. |
 
 ## The private fixtures

@@ -173,6 +173,14 @@ comes again next sync.
 | 18–19 | body length |
 | 20… | body |
 
+**Battery pack (event `0x6D`).** Reported from a second 5.0 strap with a battery pack (issue #6): pushed
+when the pack is plugged in and then every ~10 minutes while it stays attached, always next to event
+`0x14`; events `0x15` and `0x16` fire when the pack is plugged in and removed. The body as reported: revision
+at 20, the pack's Bluetooth address at 21–26, its ASCII name at 27–42, and its **charge level at 43–44, u16
+LE, tenths of a percent** (`4e 03` = 84.6%). Our strap, which has never had a pack on it, sends the same
+event with a 28-byte body: revision 1 at 20 and zeros through 44. The same report has command `0x97` (151)
+with body `01` answering with the same data; Gosling does not send it.
+
 **Console lines (`0x32`).** ASCII text from the strap's debug log, on `fd4b0009` and others. Useful for
 diagnosis ("Live Steps Data On", pairing results); not a stable interface.
 
@@ -203,24 +211,46 @@ captures. In our 26,905 captured stored records only 18, 26 and 22 occur.
 | 24–31 | 2 each | R-R intervals, **milliseconds** |
 | 41–44 | f32 | motion: largest change in acceleration this second, g |
 | 45–56 | 3 × f32 | gravity vector x, y, z, g |
-| 57–58 | 2 | running step counter (see below) |
+| 57–58 | 2 | running step counter, resets to 0 (see below) |
 | 63 | 1 | activity class: 1 walk, 2 run; whether 0 means still or unclassified is open |
 | 69–70 | i16 | temperature channel 1, °C × 10 |
 | 71–72 | i16 | temperature channel 2, °C × 10 |
 | 73–74 | 2 | skin temperature, °C × 100 |
+| 75–76 | 2 | optical drive or fit level, u16, steps of 16 (see below) |
+| 79 | 1 | SpO2 burst marker: one value inside a burst, 6 otherwise; the value differs by strap |
 | 81 | 1 | the strap's own sleep state: bits 4–5 stage, bits 0–1 on-wrist, bits 2–3 wake quality |
-| 82 | 1 | SpO2 candidate |
+| 82 | 1 | SpO2, percent (70–100); 0 = no measurement, other values are status codes (see below) |
 
 **R-R unit.** Milliseconds, proven three ways on 50.44 captures: over 517 one-minute windows where every
 beat is present the intervals add up to 1000.1 per second (median; milliseconds predict 1000, 1/1024 s
 units predict 1024); 99.9% of 3,402 R-R values seen on the standard `2A37` signal appear word for word
 in the stored record 2–3 s later; and the standard signal's intervals average 1.004 × 60000/bpm.
 
-**Step counter (57–58).** A running step count that only goes up (25,904 of 25,906 consecutive
-records). In a timed indoor walk (16 Dec 2026, about 2 min 20 s) it stayed flat while standing, rose
+**Step counter (57–58).** A running step count that goes up while walking and **resets to 0** now and
+then: 33 times across our 56,693 captured records, most often in the second the heart rate drops to 0 as
+the strap comes off. A second strap showed the same after being taken off and put back on (issue #6). Add
+up the rises; never subtract first from last. In a timed indoor walk (16 Dec 2026, about 2 min 20 s) it stayed flat while standing, rose
 1.6–1.8 per second while walking (a normal walking cadence), and offset 63 read 1 (walk) for exactly those
 seconds. Against a hand count it rose by 198 over about 200 counted steps (within about 1%), stayed flat
 through 20 s of standing, then climbed again on stairs. NOOP reads it the same way.
+
+**Skin temperature (73–74).** °C × 100, no offset: on a second strap the median over each night's
+`asleep` records matched the strap maker's app's nightly skin temperature within about 0.06 °C on average
+over 10 nights (issue #6).
+
+**SpO2 (82).** Measured only while the strap's sleep state is `asleep`, in bursts of 30 consecutive
+records every 20 minutes. The first burst starts 19.6 minutes after the state turns `asleep` (both latches
+on our Dec 15 night; 8 of 10 nights on a second strap), so a 20-minute timer seems to start at the latch.
+No awake record has carried a value on either strap. Inside a burst, values outside 70–100 are status
+codes, not percentages (2, 4, 8, 16, 32, 128, 136, 144, 160, 168 …; 86 of our 360 burst bytes), sometimes
+for a whole burst. The mean of the 70–100 values in the sleep window matched the strap maker's nightly SpO2
+figure to 0.09 points on average over 10 nights on the second strap. Offset 79 marks the burst records:
+178 on our strap (360 of 360, both ways), 98 on the second; 6 otherwise on both.
+
+**Offset 75–76.** A u16 in steps of 16 (every one of our records) that follows how the strap sits, not
+sleep: on a second strap 1,888–2,400 on the wrist, 1,104 on a bicep band, 848 with the band tightened and
+1,248 loosened (issue #6). Our asleep records hold 1,888 or 1,616. It looks like an optical drive or fit
+level; Gosling keeps it raw.
 
 ### Revision 26: one second of optical waveform
 

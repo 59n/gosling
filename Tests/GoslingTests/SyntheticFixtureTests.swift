@@ -95,7 +95,8 @@ final class SyntheticFixtureTests: XCTestCase {
         XCTAssertEqual(records.map(\.unixTime),
                        [1_797_305_100, 1_797_305_772, 1_797_310_635,
                         1_797_310_665, 1_797_312_300, 1_797_323_580])
-        XCTAssertEqual(records[2].sleepSpO2, 20, "burst head converges")
+        XCTAssertNil(records[2].sleepSpO2, "burst head: 20 is a status code")
+        XCTAssertEqual(records[2].spo2Candidate, 20)
         XCTAssertEqual(records[3].sleepSpO2, 100, "burst tail settles")
         for i in [0, 1, 4, 5] {
             XCTAssertNil(records[i].sleepSpO2, "record \(i): the estimator is idle")
