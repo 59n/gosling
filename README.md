@@ -16,7 +16,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.0. Everything below exists and has tests.
+Version 0.3.1. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -27,6 +27,8 @@ Version 0.3.0. Everything below exists and has tests.
 - **`HistorySync`** runs the whole history download for you, acks included. `abort()` is safe: anything
   not acked stays on the strap. `stopAfterRecords` splits a backlog of up to about 20 days into smaller
   syncs that pick up where the last one stopped.
+  Gosling doesn't schedule syncs: it pulls history when you call `strap.syncHistory()`. Call it when your app
+  opens and on a timer while connected. The strap records every second, so each call has something new.
 - **Live heart rate.** `RealtimeSample` reads the strap's BPM pushes. `Strap.armRawStream()` turns on the
   raw IMU and ECG stream. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
 - **Live steps.** `Strap.toggleLiveSteps(on:)` turns on the step stream on firmware 50.44, and

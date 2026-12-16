@@ -289,7 +289,12 @@ import Foundation
     ///   can be matched. Nil when nothing is connected.
     @discardableResult
     func send(command: UInt8, params: [UInt8] = [], seq: UInt8? = nil) -> UInt8? {
-        guard let peripheral, let writeChar else { return nil }
+        guard let peripheral, let writeChar else {
+            // Never silent: an app whose command vanished needs a line saying
+            // which half of the channel was missing.
+            onLog?("command 0x\(String(command, radix: 16, uppercase: true)) not sent: \(peripheral == nil ? "no peripheral" : "command channel not ready")")
+            return nil
+        }
         let useSeq = seq ?? nextSeq
         nextSeq = nextSeq &+ 1
         let frame = Frame.build(command: command, params: params, seq: useSeq)

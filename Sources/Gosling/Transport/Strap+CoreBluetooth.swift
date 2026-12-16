@@ -305,8 +305,10 @@ extension Strap: CBPeripheralDelegate {
 
     /// Parse one complete frame's bytes and publish it (hello callback, or
     /// ``onFrame``). Split out of ``peripheral(_:didUpdateValueFor:error:)``
-    /// because reassembly now feeds frames here from a buffer.
-    private func ingestFrameBytes(_ bytes: [UInt8]) {
+    /// because reassembly now feeds frames here from a buffer. Internal, not
+    /// private, so the restored-link hello guard can be tested without a
+    /// strap: the byte path is the whole thing it needs.
+    func ingestFrameBytes(_ bytes: [UInt8]) {
         MainActor.assumeIsolated {
             guard let frame = Frame(bytes) else {
                 // Silently dropped until now: if the raw stream's frames fail a
@@ -326,6 +328,17 @@ extension Strap: CBPeripheralDelegate {
             if frame.kind == .response, frame.command == 0x91,
                let response = frame.response, response.result == .success,
                let hello = Hello(response: response) {
+                // On a restored link (iOS relaunches onto a still-connected
+                // strap) the hello reply can arrive before the command
+                // characteristic is discovered. Reporting it then let apps
+                // send their handshake into a channel that dropped every
+                // write. Ignore it: the client hello sent by
+                // sendHelloIfReady() once writeChar is set gets a fresh
+                // reply, which then goes through the normal path.
+                if writeChar == nil {
+                    onLog?("hello arrived before the command channel was ready (restored link); ignoring it, the strap answers the client hello once the channel is up")
+                    return
+                }
                 onHello?(hello)
                 // Clock the strap the moment it has identified itself: an
                 // un-clocked 5.0 discards sensor data instead of banking
