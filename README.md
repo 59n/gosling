@@ -62,11 +62,11 @@ Version 0.3.2. Everything below exists and has tests.
 
 ## Compatibility
 
-- **Tested on one strap and one firmware**, a WHOOP 5.0 / MG on 50.44.1.0. Other firmware versions use the same
-  wire layout as far as I can tell, but nothing tests them.
-- **Locked straps refuse streams.** A locked strap answers the hello and then refuses history and live
-  streams. Gosling doesn't unlock straps or change firmware. The lock state is in `Hello.lock`, so your
-  app can tell the wearer.
+- **Tested on two straps and three firmware versions**: a WHOOP 5.0 and an MG, on 50.42, 50.43.1 and 50.44.1.0.
+  They all use the same wire format, and nothing in Gosling depends on the firmware version.
+- **Whether a strap is locked depends on its firmware, not on Gosling.** A strap on firmware without the lock
+  works out of the box. A locked strap answers the hello and then refuses history and live streams. Gosling
+  doesn't unlock straps or change firmware. The lock state is in `Hello.lock`, so your app can tell the wearer.
 - **WHOOP 5.0 and MG only.** The WHOOP 4.0 speaks a different protocol and isn't supported.
 
 ## Quick start
