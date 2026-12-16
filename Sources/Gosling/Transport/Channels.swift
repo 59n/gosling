@@ -50,4 +50,32 @@ public enum Channel {
     /// ``heartRateService``. Subscribe with notify; every sample carries a
     /// flags byte, the bpm, and (when the flags say so) R-R intervals.
     public static var heartRateMeasurement: CBUUID { CBUUID(string: "2A37") }
+
+    /// The STANDARD Bluetooth Device Information service (0x180A): what
+    /// the strap says it is, in the fields the Bluetooth SIG defined.
+    /// Read on every connect with plain GATT reads — readable unbonded,
+    /// and gosling sends no command for it. The result lands on
+    /// ``Strap/deviceInfo``.
+    public static var deviceInformationService: CBUUID { CBUUID(string: "180A") }
+
+    /// Model Number (0x2A24), inside ``deviceInformationService``. The
+    /// strap's own statement of its model: observed on real straps, "5.0"
+    /// on a plain 5.0 and "MG" on an MG — which is why it outranks the
+    /// serial prefix (one MG in the field carries a non-5AM serial).
+    public static var modelNumber: CBUUID { CBUUID(string: "2A24") }
+
+    /// Serial Number (0x2A25), inside ``deviceInformationService``.
+    /// Observed "5AG…" on a plain 5.0.
+    public static var serialNumber: CBUUID { CBUUID(string: "2A25") }
+
+    /// Firmware Revision (0x2A26), inside ``deviceInformationService``.
+    public static var firmwareRevision: CBUUID { CBUUID(string: "2A26") }
+
+    /// Hardware Revision (0x2A27), inside ``deviceInformationService``.
+    /// Observed "WG50_r52" on a plain 5.0.
+    public static var hardwareRevision: CBUUID { CBUUID(string: "2A27") }
+
+    /// Manufacturer Name (0x2A29), inside ``deviceInformationService``.
+    /// Observed "WHOOP Inc.".
+    public static var manufacturerName: CBUUID { CBUUID(string: "2A29") }
 }

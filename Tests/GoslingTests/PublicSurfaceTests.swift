@@ -10,7 +10,7 @@ import XCTest
 /// decision instead of a silent widening.
 final class PublicSurfaceTests: XCTestCase {
 
-    /// Every `public func` in the three Strap transport files, by name.
+    /// Every `public func` in the Strap transport files, by name.
     /// The CoreBluetooth delegate methods are here because the delegate
     /// conformance itself is public; they carry no strap commands.
     private let allowedNames: Set<String> = [
@@ -19,6 +19,10 @@ final class PublicSurfaceTests: XCTestCase {
         // Curated commands (the harmless-by-construction surface)
         "armRealtimeHR", "armRawStream", "armWrites", "stopRawStream",
         "toggleLiveSteps", "syncHistory", "setClock",
+        // Curated ECG commands (Strap+Ecg.swift), plus the pure plans
+        "selectEcgWrist", "setEcgFiltered", "setEcgRawSave",
+        "controlEcg", "abortHistoricalTransmits",
+        "ecgStartPlan", "ecgRestartPlan", "ecgStopPlan",
         // CoreBluetooth delegate callbacks
         "centralManagerDidUpdateState", "centralManager", "peripheral",
     ]
@@ -47,7 +51,7 @@ final class PublicSurfaceTests: XCTestCase {
 
     func testPublicStrapFuncsAreExactlyTheAllowList() throws {
         var found = Set<String>()
-        for file in ["Strap.swift", "Strap+Commands.swift", "Strap+CoreBluetooth.swift"] {
+        for file in ["Strap.swift", "Strap+Commands.swift", "Strap+Ecg.swift", "Strap+CoreBluetooth.swift"] {
             found.formUnion(try publicFuncNames(in: file))
         }
         XCTAssertEqual(found, allowedNames,

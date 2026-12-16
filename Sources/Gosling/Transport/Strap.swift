@@ -22,10 +22,10 @@ import Foundation
 ///
 /// # Files
 ///
-/// The transport lives in four files: this one (the connection type and its
+/// The transport lives in five files: this one (the connection type and its
 /// state), `StrapBrowser.swift` (scanning), `Strap+Commands.swift` (the
-/// command senders: arm, clock, history, console) and
-/// `Strap+CoreBluetooth.swift` (the delegate plumbing).
+/// command senders: arm, clock, history, console), `Strap+Ecg.swift` (the
+/// ECG commands) and `Strap+CoreBluetooth.swift` (the delegate plumbing).
 @MainActor public final class Strap: NSObject {
     /// Creates a strap connection.
     ///
@@ -83,6 +83,14 @@ import Foundation
     /// Bluetooth Heart Rate service next to them, unbonded and at ~1 Hz.
     public var onHeartRate: ((Int, [Int]) -> Void)?
 
+    /// Called once per Device Information field as the DIS reads land:
+    /// the model number, serial, firmware revision, hardware revision and
+    /// manufacturer name arrive as five separate reads, and each one fires
+    /// this with the accumulated ``DeviceInfo`` so far.
+    /// ``DeviceInfo/model`` is ``StrapModel/unknown`` until enough has
+    /// arrived (the model number is the deciding field).
+    public var onDeviceInfo: ((DeviceInfo) -> Void)?
+
     /// Whether the strap reconnects by itself after a drop, after the
     /// measured ``LinkEtiquette/reconnectCooldown`` (30 seconds: shorter
     /// cooldowns buy a link that accepts writes and answers nothing).
@@ -110,6 +118,13 @@ import Foundation
     /// The connected peripheral's identifier, once connected. The setter is
     /// internal: the delegate plumbing in Strap+CoreBluetooth.swift assigns it.
     public internal(set) var connectedIdentifier: String?
+
+    /// What the strap said about itself on this link, read from the
+    /// standard Device Information Service (0x180A) on every connect with
+    /// plain GATT reads. A fresh value starts with every connect and the
+    /// fields fill in as the reads land (``onDeviceInfo`` fires per
+    /// field); nil between connects and after a drop.
+    public internal(set) var deviceInfo: DeviceInfo?
 
     /// Called for every line of text the debug console emits. The channel is
     /// internal by design: users get the console's knowledge baked into the
@@ -281,7 +296,10 @@ import Foundation
     /// Internal on purpose: the public surface is the curated methods
     /// only (``armRealtimeHR()``, ``armRawStream(members:)``,
     /// ``toggleLiveSteps(on:)``, ``syncHistory()``, the alarm and haptic
-    /// commands, ``setClock(to:)``), so nothing destructive or
+    /// commands, ``setClock(to:)``, the ECG commands
+    /// ``selectEcgWrist(_:)``, ``setEcgFiltered(on:)``,
+    /// ``setEcgRawSave(on:)``, ``controlEcg(_:)``,
+    /// ``abortHistoricalTransmits()``), so nothing destructive or
     /// memory-writing is reachable from an app. The harness's own tools
     /// call this directly.
     ///
@@ -320,6 +338,7 @@ import Foundation
         pendingConsoleWrites = []
         helloSent = false
         clockedThisLink = false
+        deviceInfo = nil
         setPhase(.disconnected)
     }
 

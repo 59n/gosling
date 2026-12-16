@@ -16,7 +16,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.1. Everything below exists and has tests.
+Version 0.3.2. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -33,6 +33,10 @@ Version 0.3.1. Everything below exists and has tests.
   raw IMU and ECG stream. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
 - **Live steps.** `Strap.toggleLiveSteps(on:)` turns on the step stream on firmware 50.44, and
   `LiveStepsSample` reads its once-a-second packets. The firmware switches it off after 12 hours.
+- **Strap model and ECG (MG only).** `strap.deviceInfo` reads the model from the standard Device
+  Information Service; `Hello.model` reads it from the serial prefix as the fallback.
+  The curated ECG commands and the `ecgStartPlan` / `ecgRestartPlan` / `ecgStopPlan` write lists
+  run an ECG reading. See [ECG (MG only)](#ecg-mg-only).
 - **`Haptics` and `Alarm`** buzz the strap and arm, run or cancel its alarm. `AlarmBuzz` picks the effects,
   repeats and a crescendo.
 - **`LinkEtiquette`** holds the link's measured limits as constants: the 30-second reconnect cooldown,
@@ -93,6 +97,51 @@ for await event in Simulator(fixture: fixture).replay() {
     print(event.direction, event.frame ?? event.text ?? "")
 }
 ```
+
+## ECG (MG only)
+
+The strap's own statement of its model is the Device Information Service: on every connect gosling
+reads it with plain GATT reads and publishes it as `strap.deviceInfo` (`onDeviceInfo` fires once per
+field as the reads land). Gate on that first — the model number is the strap's own statement, and one
+MG in the field carries a serial that did not start with `5AM`:
+
+```swift
+strap.onDeviceInfo = { info in
+    guard info.model == .mg else { return }   // DIS says it is not an MG
+    ...
+}
+```
+
+Before DIS has landed, or on a strap that does not expose it, `hello.model` is the fallback: the
+serial prefix is how the strap says what it is — `.mg` for a serial starting `5AM`, `.fiveZero` for
+`5AG`, and `.unknown` for anything else. Unknown is not MG, so keep MG-only features off until the
+strap attests to it:
+
+```swift
+strap.onHello = { hello in
+    let model = strap.deviceInfo?.model ?? hello.model   // DIS first, hello as the fallback
+    guard model == .mg else { return }   // neither source says it is an MG
+    ...
+}
+```
+
+A reading is a list of writes, in order: the wrist selection, the filtered-output gate, the raw-save
+toggle, an offload abort (a running offload competes with the trace), then the ECG generation start.
+The plans are pure data; the app sends them one at a time and waits for each reply (matched by
+sequence) before sending the next. Gosling does not sequence them itself.
+
+```swift
+Strap.ecgStartPlan(wrist: .left)   // 123, 139, 125, 20, 124 in that order
+Strap.ecgRestartPlan()             // 20, 124
+Strap.ecgStopPlan()                // 124, 125, 139: back to the strap's default state
+```
+
+Each write is also a curated command on its own: `selectEcgWrist(_:)`, `setEcgFiltered(on:)`,
+`setEcgRawSave(on:)`, `controlEcg(_:)` and `abortHistoricalTransmits()`. The wrist selection is the
+only ECG write that persists on the strap; the rest end with the session.
+
+Step counting doesn't need any of this: live steps already exist through `toggleLiveSteps(on:)` on
+firmware 50.44 and newer.
 
 ## What's next
 

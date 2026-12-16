@@ -86,6 +86,7 @@ extension Strap: CBCentralManagerDelegate {
         pendingConsoleWrites = []
         helloSent = false
         clockedThisLink = false
+        deviceInfo = DeviceInfo()   // fresh DIS reading for this link
         setPhase(.connected)
         refreshBond()
         p.discoverServices(nil)
@@ -141,6 +142,7 @@ extension Strap: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             peripheral = p
             connectedIdentifier = p.identifier.uuidString
+            deviceInfo = DeviceInfo()   // fresh DIS reading for this link
             setPhase(.connected)
             refreshBond()
             // Discover EVERYTHING, not just the fd4b service: asking for
@@ -164,6 +166,7 @@ extension Strap: CBCentralManagerDelegate {
             writeChar = nil
             helloSent = false
             clockedThisLink = false
+            deviceInfo = nil
             historySession?.noteLinkDropped()
             onDisconnect?(error)
             scheduleReconnect()
@@ -217,6 +220,17 @@ extension Strap: CBPeripheralDelegate {
             } else {
                 onLog?("NO heart-rate service (180D) among the strap's services — live HR has no channel")
             }
+            // The standard Device Information service carries what the strap
+            // SAYS it is. Only the five fields we want get discovered; the
+            // reads fire in didDiscoverCharacteristicsFor.
+            if let dis = p.services?.first(with: Channel.deviceInformationService) {
+                p.discoverCharacteristics(
+                    [Channel.modelNumber, Channel.serialNumber, Channel.firmwareRevision,
+                     Channel.hardwareRevision, Channel.manufacturerName],
+                    for: dis)
+            } else {
+                onLog?("NO device information service (180A) among the strap's services — the model falls back to the hello")
+            }
         }
     }
 
@@ -235,6 +249,18 @@ extension Strap: CBPeripheralDelegate {
                     onLog?("subscribing to live HR (2A37) notify")
                 } else {
                     onLog?("heart-rate service found but NO 2A37 characteristic in it: \(found.map { Self.channelLabel($0.uuid) }.joined(separator: ", "))")
+                }
+                return
+            }
+            // The Device Information service carries plain reads, not
+            // notifies: each of the five fields is a readValue, and the
+            // values arrive in didUpdateValueFor like every other read.
+            if service.uuid == Channel.deviceInformationService {
+                let wanted: Set<CBUUID> = [Channel.modelNumber, Channel.serialNumber,
+                                           Channel.firmwareRevision, Channel.hardwareRevision,
+                                           Channel.manufacturerName]
+                for c in service.characteristics ?? [] where wanted.contains(c.uuid) {
+                    p.readValue(for: c)
                 }
                 return
             }
@@ -275,6 +301,17 @@ extension Strap: CBPeripheralDelegate {
                 if let (bpm, rr) = HeartRateMeasurement.parse(Array(data)) {
                     onHeartRate?(bpm, rr)
                 }
+                return
+            }
+            // The DIS values are plain reads of the standard Device
+            // Information service, not frames and not notifies: decode the
+            // text into the per-link DeviceInfo and publish it.
+            if characteristic.uuid == Channel.modelNumber
+                || characteristic.uuid == Channel.serialNumber
+                || characteristic.uuid == Channel.firmwareRevision
+                || characteristic.uuid == Channel.hardwareRevision
+                || characteristic.uuid == Channel.manufacturerName {
+                ingestDeviceInfo(characteristic.uuid, data)
                 return
             }
             // The console speaks text, not frames: its notifications go to
@@ -417,6 +454,46 @@ extension Strap: CBPeripheralDelegate {
         peripheral.writeValue(Data(Self.clientHello), for: writeChar, type: .withResponse)
     }
 
+    /// Stores one Device Information field into the per-link ``Strap/deviceInfo``
+    /// and fires ``Strap/onDeviceInfo``. Called from the value delegate for
+    /// each of the five DIS characteristics whose read just landed.
+    @MainActor private func ingestDeviceInfo(_ uuid: CBUUID, _ data: Data) {
+        let text = Self.deviceInfoText(from: data)
+        switch uuid {
+        case Channel.modelNumber:
+            deviceInfo?.modelNumber = text
+            if let text { onLog?("device info: model number = \(text)") }
+        case Channel.serialNumber:
+            deviceInfo?.serialNumber = text
+            // The serial is a personal-ish identifier: the log carries only
+            // its model-deciding prefix, not the whole thing.
+            if let text { onLog?("device info: serial = \(text.prefix(3))…") }
+        case Channel.firmwareRevision:
+            deviceInfo?.firmwareRevision = text
+            if let text { onLog?("device info: firmware revision = \(text)") }
+        case Channel.hardwareRevision:
+            deviceInfo?.hardwareRevision = text
+            if let text { onLog?("device info: hardware revision = \(text)") }
+        case Channel.manufacturerName:
+            deviceInfo?.manufacturerName = text
+            if let text { onLog?("device info: manufacturer name = \(text)") }
+        default:
+            break
+        }
+        if let deviceInfo { onDeviceInfo?(deviceInfo) }
+    }
+
+    /// Decodes one Device Information value: UTF-8 text with NUL padding
+    /// and surrounding whitespace trimmed away (the standard characteristics
+    /// are UTF-8 LE, and straps pad them with NULs). nil when nothing
+    /// readable is left.
+    private static func deviceInfoText(from data: Data) -> String? {
+        let text = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\u{0}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// A short, human name for a characteristic or service UUID, for the
     /// diagnostics on ``onLog``. Full UUID strings get redacted by dogfood
     /// apps' log masking, so labels like "live-hr (2A37)" survive into the
@@ -425,6 +502,12 @@ extension Strap: CBPeripheralDelegate {
         switch uuid.uuidString.uppercased() {
         case "180D": return "hr-service"
         case "2A37": return "live-hr (2A37)"
+        case "180A": return "dis-service"
+        case "2A24": return "model-number (2A24)"
+        case "2A25": return "serial-number (2A25)"
+        case "2A26": return "firmware-revision (2A26)"
+        case "2A27": return "hardware-revision (2A27)"
+        case "2A29": return "manufacturer-name (2A29)"
         case "FD4B0002-CCE1-4033-93CE-002D5875F58A": return "fd4b-cmd-write"
         case "FD4B0003-CCE1-4033-93CE-002D5875F58A": return "fd4b-frames"
         case "FD4B0004-CCE1-4033-93CE-002D5875F58A": return "fd4b-events"

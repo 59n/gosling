@@ -36,6 +36,10 @@ public struct Hello: Equatable, Sendable {
     /// Whether the strap reported itself on-wrist.
     public let onWrist: Bool?
 
+    /// Which model the serial says this strap is (MG vs 5.0). Serial prefix
+    /// is the strap's attestation; ``StrapModel/unknown`` is not an MG.
+    public var model: StrapModel { StrapModel.from(serial: serial) }
+
     /// The lock state as the strap reported it.
     public enum LockState: Equatable, Sendable {
         /// Locked: the strap answers the hello but refuses history and live
