@@ -139,17 +139,14 @@ extension Strap {
     /// New in fw 50.44 (absent from 50.41). While armed, the strap pushes a
     /// 36-byte type-0x29 ``LiveStepsSample`` on the sensor-data characteristic
     /// **every second** (verified: 90 packets in 90 s, counter 0..89, on the
-    /// test strap 2026-12-15). The step count is the ICM-45686 IMU's on-chip
-    /// pedometer reading rebroadcast on a fixed 1 Hz cadence, not an
-    /// event-driven "a step happened" notify: parse the latest value, and
-    /// expect a held-back packet to be REPLACED by a newer one when the link
-    /// is busy.
+    /// test strap 2026-12-15). The step count is a running total sent on a
+    /// fixed 1 Hz cadence, not an event-driven "a step happened" notify:
+    /// read the latest value.
     ///
-    /// Two measured behaviours worth knowing:
-    /// - **12-hour auto-off.** Switching on arms a timer of 432,000 ticks
-    ///   (ticks in this task are 100 ms), so the stream stops by itself
-    ///   after 12 hours and has to be re-armed. *Verified* for the number,
-    ///   *inferred* for the unit.
+    /// Two behaviours worth knowing:
+    /// - **Auto-off.** Other reports say the stream stops by itself after
+    ///   about 12 hours. Not yet measured here; switch it on again every
+    ///   few hours if you need it all day.
     /// - **Reply result bytes.** Live test saw result 1 for "on" and
     ///   2 for "off" (the console also logs "Live Steps Data On" /
     ///   "Live Steps Data Off"). Any other payload value, or an empty

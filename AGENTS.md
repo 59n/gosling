@@ -19,9 +19,12 @@ v0.3.3.
 2. `MIGRATION.md` — concept map from raw CoreBluetooth and other
    clients. Start here if you maintain an
    older client.
-3. The doc comments on the types you touch. They are the source of truth
+3. `docs/PROTOCOL.md` — the wire in one page, and `docs/API.md` — every public
+   symbol (generated: run `python3 Scripts/make_api_reference.py` after changing
+   one; `--check` fails when it is stale).
+4. The doc comments on the types you touch. They are the source of truth
    for wire facts, and they say WHY, with the measurement.
-4. `UNKNOWNS.md` — every open question, with what would settle it. CHECK IT before you
+5. `UNKNOWNS.md` — every open question, with what would settle it. CHECK IT before you
    "discover" something: several questions are already answered here, with
    the firmware function addresses that proved them.
 

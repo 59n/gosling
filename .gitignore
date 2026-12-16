@@ -8,4 +8,4 @@
 /research/
 /edge/
 /GOSLING_*.md
-/.agent/
+/.agent/__pycache__/

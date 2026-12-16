@@ -9,6 +9,10 @@ Every decoded field says in its doc comment what backs it up: bytes from a real 
 captures, or agreement with another open client. Link timings were measured on a real strap. Anything not
 pinned down yet is listed in [UNKNOWNS.md](UNKNOWNS.md).
 
+The full reference lives in the repo: [docs/PROTOCOL.md](docs/PROTOCOL.md) covers the wire (services, frame format,
+every command and packet, history sync, link behaviour) and [docs/API.md](docs/API.md) lists every public symbol
+with its documentation.
+
 Building an app on it, or changing the package? Read [AGENTS.md](AGENTS.md) first. Coming from another
 client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
@@ -32,7 +36,7 @@ Version 0.3.3. Everything below exists and has tests.
 - **Live heart rate.** `RealtimeSample` reads the strap's BPM pushes. `Strap.armRawStream()` turns on the
   raw IMU and ECG stream. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
 - **Live steps.** `Strap.toggleLiveSteps(on:)` turns on the step stream on firmware 50.44, and
-  `LiveStepsSample` reads its once-a-second packets. The firmware switches it off after 12 hours.
+  `LiveStepsSample` reads its once-a-second packets. Reportedly it switches itself off after about 12 hours, so switch it on again every few hours.
 - **Strap model and ECG (MG only).** `strap.deviceInfo` reads the model from the standard Device
   Information Service; `Hello.model` reads it from the serial prefix as the fallback.
   The curated ECG commands and the `ecgStartPlan` / `ecgRestartPlan` / `ecgStopPlan` write lists

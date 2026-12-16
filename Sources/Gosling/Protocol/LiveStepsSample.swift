@@ -8,9 +8,9 @@ import Foundation
 /// 50.41). Switching it on is command 0xA0 (`TOGGLE_REALTIME_STEPS`,
 /// ``Strap/toggleLiveSteps(on:)``); while it runs, the strap pushes one of
 /// these packets on the sensor-data characteristic every second, carrying
-/// the IMU's on-chip pedometer count. The step count is the ICM-45686's
-/// own pedometer reading into the strap's +0x1A12 slot, rebroadcast on a
-/// fixed 1 Hz cadence: it is NOT an event-driven "a step happened" notify.
+/// the strap's running step count. It arrives on a fixed 1 Hz cadence
+/// whether or not a step happened: read the latest value, not the number
+/// of packets.
 ///
 /// # Live test (2026-12-15, test strap on-wrist)
 ///
@@ -36,14 +36,13 @@ import Foundation
 /// 32-35    4     CRC32            (handled by ``Frame``)
 /// ```
 ///
-/// # Behaviour notes (from the firmware, fw-50.41-vs-50.44.md §5)
+/// # Behaviour notes
 ///
-/// - The switch arms a timer of 432,000 ticks. Ticks in that task are
-///   100 ms, so it switches itself off after **12 hours** and has to be
-///   re-enabled. *Verified* for the number, *inferred* for the unit.
-/// - If the link is busy, a packet is held back and a newer one replaces
-///   it, so consumers should expect the latest value, not every value.
-/// - Switching on and off writes event sub-events 19 and 20.
+/// - Other reports say the stream switches itself off after about 12
+///   hours. Not yet measured here: an app that wants it all day should
+///   switch it on again every few hours.
+/// - Expect gaps: treat each packet as the latest count, not as one of an
+///   unbroken series.
 public struct LiveStepsSample: Equatable, Sendable {
     // MARK: - Attested fields
 
@@ -57,8 +56,8 @@ public struct LiveStepsSample: Equatable, Sendable {
     /// 14. Measured 1797335770 onward, one per second.
     public let unixTime: UInt32
 
-    /// The step count: u16 LE at frame offset 20. The ICM-45686 IMU's
-    /// on-chip pedometer reading, rebroadcast at 1 Hz. Measured moving
+    /// The step count: u16 LE at frame offset 20, a running total
+    /// rebroadcast at 1 Hz. Measured moving
     /// 8 → 27 while the wearer walked (2026-12-15), so it is a real
     /// count, not a constant.
     public let stepCount: UInt16
