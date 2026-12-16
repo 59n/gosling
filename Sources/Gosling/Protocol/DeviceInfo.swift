@@ -33,9 +33,10 @@ public struct DeviceInfo: Equatable, Sendable {
     public init() {}
 
     /// Which model the DIS fields say this strap is, the model number
-    /// first and the serial prefix last (``StrapModel/from(modelNumber:
-    /// serial:hardwareRevision:)``). ``StrapModel/unknown`` until enough
-    /// has arrived: an empty ``DeviceInfo()`` reports unknown.
+    /// first and the serial prefix last
+    /// (``StrapModel/from(modelNumber:serial:hardwareRevision:)``).
+    /// ``StrapModel/unknown`` until enough
+    /// has arrived: an empty `DeviceInfo()` reports unknown.
     public var model: StrapModel {
         StrapModel.from(modelNumber: modelNumber,
                         serial: serialNumber,

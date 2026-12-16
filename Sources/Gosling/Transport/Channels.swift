@@ -42,7 +42,7 @@ public enum Channel {
 
     /// The STANDARD Bluetooth Heart Rate service (0x180D), a second GATT
     /// service the strap exposes next to its own. Live heart rate rides
-    /// HERE, not on the fd4b channels, and it works unbonded — which is why
+    /// HERE, not on the fd4b channels, and it works unbonded, which is why
     /// live HR arrives even when the strap refuses acknowledged writes.
     public static var heartRateService: CBUUID { CBUUID(string: "180D") }
 
@@ -53,14 +53,14 @@ public enum Channel {
 
     /// The STANDARD Bluetooth Device Information service (0x180A): what
     /// the strap says it is, in the fields the Bluetooth SIG defined.
-    /// Read on every connect with plain GATT reads — readable unbonded,
+    /// Read on every connect with plain GATT reads: readable unbonded,
     /// and gosling sends no command for it. The result lands on
     /// ``Strap/deviceInfo``.
     public static var deviceInformationService: CBUUID { CBUUID(string: "180A") }
 
     /// Model Number (0x2A24), inside ``deviceInformationService``. The
     /// strap's own statement of its model: observed on real straps, "5.0"
-    /// on a plain 5.0 and "MG" on an MG — which is why it outranks the
+    /// on a plain 5.0 and "MG" on an MG, which is why it outranks the
     /// serial prefix (one MG in the field carries a non-5AM serial).
     public static var modelNumber: CBUUID { CBUUID(string: "2A24") }
 
@@ -81,7 +81,7 @@ public enum Channel {
 
     /// The STANDARD Bluetooth Battery service (0x180F): the strap's state
     /// of charge, in the fields the Bluetooth SIG defined. Read on every
-    /// connect and subscribed for live updates with plain GATT reads —
+    /// connect and subscribed for live updates with plain GATT reads,
     /// readable unbonded, and gosling sends no command for it. The result
     /// lands on ``Strap/batteryLevel``. The hello carries a battery figure
     /// too (``Hello/batteryPercent``), but only once per connect; this one

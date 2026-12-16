@@ -18,7 +18,7 @@ means. Gosling writes those reasons down.
   cooldowns failed every cycle, 30-60 s all passed), MTU 247 and the
   strap's sleep states are measured, not guessed. They live in
   ``Gosling/LinkEtiquette``.
-- **An honest unknowns list.** Where nothing has pinned a byte yet, it
+- **A written list of unknowns.** Where nothing has pinned a byte yet, it
   ships raw and the question is written down with what would settle it.
   See UNKNOWNS.md in the repo.
 - **A safe surface.** The public API is a curated set of reversible

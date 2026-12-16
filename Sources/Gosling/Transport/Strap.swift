@@ -69,7 +69,7 @@ import Foundation
 
     /// Called when the strap REFUSES an acknowledged write. The strap sometimes
     /// rejects the write-response type on a perfectly healthy link (measured:
-    /// the dogfood phone's hello write), and ``send(command:params:seq:)``
+    /// the dogfood phone's hello write), and `send(command:params:seq:)`
     /// retries the refused bytes fire-and-forget. This fires so a dogfood app
     /// can see the refusals instead of guessing at silence.
     public var onWriteRefusal: ((Error?) -> Void)?
@@ -146,7 +146,7 @@ import Foundation
 
     /// Called for every line of text the debug console emits. The channel is
     /// internal by design: users get the console's knowledge baked into the
-    /// harness, not the channel itself (see ``Console``). Dogfood apps that
+    /// harness, not the channel itself (see `Console`). Dogfood apps that
     /// want to watch the strap think out loud may listen.
     public var onConsoleLine: ((String) -> Void)?
 
@@ -182,7 +182,7 @@ import Foundation
         /// cooldown (``LinkEtiquette/reconnectCooldown``, 30s), and the
         /// cooldown is running before the reconnect. The associated value is
         /// the seconds until the reconnect fires. A link that was up at least
-        /// the cooldown reconnects at once instead (no ``reconnecting``
+        /// the cooldown reconnects at once instead (no `reconnecting`
         /// phase; see `ReconnectPolicy`). Only when ``autoReconnect`` is
         /// true; a drop with it false is just ``disconnected`` with the
         /// error on ``onDisconnect``.
@@ -278,7 +278,7 @@ import Foundation
     /// characteristic.
     var restoredLink = false
     /// The command writes awaiting their acknowledgement, in send order:
-    /// ``CommandWriteQueue`` lets ``didWriteValueFor`` retry only the payload
+    /// ``CommandWriteQueue`` lets `didWriteValueFor` retry only the payload
     /// a callback refused, instead of re-sending the last command on every
     /// callback (issue #3). Reset wherever the link is torn down.
     var commandWrites = CommandWriteQueue()

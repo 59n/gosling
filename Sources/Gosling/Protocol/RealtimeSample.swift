@@ -2,14 +2,15 @@
 ///
 /// # Why this type matters
 ///
-/// It is where live BPM actually lives on the 5/MG. The drain's 0x2F
-/// packets are HISTORY only, and this strap exposes no 180D profile, so
-/// without 0x28 an app has no live heart-rate source at all.
+/// One of the strap's two live heart-rate sources, next to the standard
+/// Heart Rate service (0x2A37, ``Strap/onHeartRate``). The drain's 0x2F
+/// packets are history only. This stream needs ``Strap/armRealtimeHR()``
+/// and costs strap battery; the standard service needs nothing.
 ///
 /// # Wire layout (verified on the test strap, 2026-12-14)
 ///
 /// The payload starts at frame offset 10, right after type+seq (there is NO
-/// command code on a push frame — ``Frame``'s `command` property reads the
+/// command code on a push frame; ``Frame``'s `command` property reads the
 /// timestamp's first byte for these). Payload-relative:
 ///
 /// ```

@@ -27,8 +27,8 @@ browser.start()
 ```
 
 The hello handshake fires itself the moment the strap connects. When the
-link drops, the harness reconnects after the measured cooldown, and the
-hello fires again on the fresh session.
+link drops, the harness reconnects by itself (see ``LinkEtiquette``), and
+the hello fires again on the fresh session.
 
 ## Get started without one
 
@@ -52,6 +52,7 @@ See <doc:BuildingWithoutAStrap>.
 
 ### Working with the harness
 
+- <doc:Protocol>
 - <doc:BuildingWithoutAStrap>
 - <doc:BackgroundUse>
 
@@ -64,6 +65,8 @@ See <doc:BuildingWithoutAStrap>.
 ### Talking to a strap
 
 - ``Strap``
+- ``HistorySync``
+- ``HistorySync/Event``
 - ``StrapBrowser``
 - ``StrapDevice``
 - ``Hello``
@@ -80,7 +83,12 @@ See <doc:BuildingWithoutAStrap>.
 - ``HistoricalRecord/Gravity``
 - ``HistoricalRecord/SleepState``
 - ``RealtimeRecord``
+- ``RealtimeSample``
+- ``RealtimeRawSample``
 - ``LiveStepsSample``
+- ``RawEcgRecord``
+- ``HeartRateMeasurement``
+- ``BatteryLevel``
 - ``PublishedRecord``
 - ``PublishedRecord/Marker``
 - ``EventPacket``

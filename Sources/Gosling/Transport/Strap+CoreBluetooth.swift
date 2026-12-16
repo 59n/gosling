@@ -489,7 +489,7 @@ extension Strap: CBPeripheralDelegate {
     /// Descriptor writes: the subscribe step for every notify characteristic
     /// (and the 2A37 live-HR stream). A refused CCCD write means the strap
     /// never started notifying on that channel, so the refusal surfaces on
-    /// ``onWriteRefusal`` with the characteristic named — silence on a
+    /// ``onWriteRefusal`` with the characteristic named, so silence on a
     /// subscribed channel then has a candidate cause in the log.
     nonisolated public func peripheral(_ p: CBPeripheral, didWriteValueFor descriptor: CBDescriptor, error: Error?) {
         MainActor.assumeIsolated {

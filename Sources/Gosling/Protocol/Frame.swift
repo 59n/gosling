@@ -55,7 +55,7 @@ public struct Frame: Equatable, Sendable {
         case data = 0x2F
         /// A live sensor sample (0x28, REALTIME_DATA): timestamp, subseconds, heart rate, R-R count and
         /// up to N R-R intervals. The strap pushes these while realtime HR is
-        /// armed. This is where live BPM actually lives on 5/MG — the drain's
+        /// armed. This is where live BPM actually lives on 5/MG; the drain's
         /// 0x2F packets are history only.
         case realtimeData = 0x28
         /// A live RAW sensor sample (0x2B, "REALTIME_RAW_DATA"): the IMU flood,
@@ -165,7 +165,7 @@ public struct Frame: Equatable, Sendable {
     }
 
     /// If this frame is a raw realtime record (type 0x2B), its parsed shape.
-    /// These arrive only while the raw stream is armed (``Strap/armRawStream()``).
+    /// These arrive only while the raw stream is armed (``Strap/armRawStream(members:)``).
     public var realtimeRawSample: RealtimeRawSample? {
         guard kind == .realtimeRawData else { return nil }
         return RealtimeRawSample(frame: self)

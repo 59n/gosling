@@ -12,7 +12,7 @@ public enum BatteryLevel {
     ///
     /// The standard characteristic is one byte holding the level as a
     /// percentage. Returns nil for empty input or a first byte above 100
-    /// (not a valid percentage); otherwise the level as an ``Int``. Extra
+    /// (not a valid percentage); otherwise the level as an `Int`. Extra
     /// bytes are ignored: the standard value is one byte.
     ///
     /// - Parameter bytes: the characteristic's raw value.

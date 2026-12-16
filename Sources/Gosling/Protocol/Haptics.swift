@@ -44,7 +44,7 @@ extension Strap {
     /// 3 produces three pulses (the wire byte is 2).
     ///
     /// - Returns: the frame sequence number the write went out with, nil when the link
-    ///   is down (the write is dropped, same as every ``send(command:params:seq:)``).
+    ///   is down (the write is dropped, same as every `send(command:params:seq:)`).
     @discardableResult
     public func buzz(loops: Int = 1) -> UInt8? {
         send(command: HapticOpcode.runBuzz, params: HapticEncoder.notificationBuzz(loops: loops))

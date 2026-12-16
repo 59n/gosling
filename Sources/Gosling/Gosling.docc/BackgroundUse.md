@@ -44,9 +44,10 @@ matches the identifier you connected to:
   overnight background link needs: the strap can come back hours later
   and the connect completes whenever it can.
 
-Everything else is unchanged after a restoration: the measured 30s
-reconnect cooldown (``LinkEtiquette/reconnectCooldown``) still applies
-to drops, ``Strap/autoReconnect`` still decides whether a drop
+Everything else is unchanged after a restoration: drops still follow the
+same rule (a link that was up for at least 30 s reconnects at
+once, a shorter one waits out the measured 30 s cooldown,
+``LinkEtiquette/reconnectCooldown``), ``Strap/autoReconnect`` still decides whether a drop
 reconnects at all, and ``Strap/disconnect()`` still ends the session
 for good (a released manager is not restored).
 

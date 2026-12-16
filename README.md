@@ -9,9 +9,9 @@ Every decoded field says in its doc comment what backs it up: bytes from a real 
 captures, or agreement with another open client. Link timings were measured on a real strap. Anything not
 pinned down yet is listed in [UNKNOWNS.md](UNKNOWNS.md).
 
-The full reference lives in the repo: [docs/PROTOCOL.md](docs/PROTOCOL.md) covers the wire (services, frame format,
-every command and packet, history sync, link behaviour) and [docs/API.md](docs/API.md) lists every public symbol
-with its documentation.
+**Documentation: [59n.github.io/gosling](https://59n.github.io/gosling/documentation/gosling/).** Every type has
+its own page, and [The wire protocol](https://59n.github.io/gosling/documentation/gosling/protocol) covers the
+strap's side in one place: services, frame format, every command and packet, history sync and link behaviour.
 
 Building an app on it, or changing the package? Read [AGENTS.md](AGENTS.md) first. Coming from another
 client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
@@ -43,7 +43,7 @@ Version 0.3.3. Everything below exists and has tests.
   run an ECG reading. See [ECG (MG only)](#ecg-mg-only).
 - **Battery level.** `strap.batteryLevel` reads the standard Bluetooth Battery service (0x180F), one
   byte 0 to 100 percent, and `onBatteryLevel` fires on every read and notification, so the figure stays
-  live during the link — the hello's `batteryPercent` is only the one-shot at connect. `disarmRealtimeHR()`
+  live during the link. The hello's `batteryPercent` is only the one-shot at connect. `disarmRealtimeHR()`
   turns the live heart-rate stream off again to save strap battery.
 - **`Haptics` and `Alarm`** buzz the strap and arm, run or cancel its alarm. `AlarmBuzz` picks the effects,
   repeats and a crescendo.
@@ -110,7 +110,7 @@ for await event in Simulator(fixture: fixture).replay() {
 
 The strap's own statement of its model is the Device Information Service: on every connect gosling
 reads it with plain GATT reads and publishes it as `strap.deviceInfo` (`onDeviceInfo` fires once per
-field as the reads land). Gate on that first — the model number is the strap's own statement, and one
+field as the reads land). Gate on that first: the model number is the strap's own statement, and one
 MG in the field carries a serial that did not start with `5AM`:
 
 ```swift
@@ -121,7 +121,7 @@ strap.onDeviceInfo = { info in
 ```
 
 Before DIS has landed, or on a strap that does not expose it, `hello.model` is the fallback: the
-serial prefix is how the strap says what it is — `.mg` for a serial starting `5AM`, `.fiveZero` for
+serial prefix is how the strap says what it is: `.mg` for a serial starting `5AM`, `.fiveZero` for
 `5AG`, and `.unknown` for anything else. Unknown is not MG, so keep MG-only features off until the
 strap attests to it:
 

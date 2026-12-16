@@ -12,7 +12,7 @@ extension Strap {
     ///
     /// The write is acknowledged first; if the strap refuses that write
     /// type (it does, sometimes, even on a healthy link: the console's
-    /// memory read only ever landed fire-and-forget), ``didWriteValueFor``
+    /// memory read only ever landed fire-and-forget), `didWriteValueFor`
     /// retries the same payload without the write response.
     ///
     /// - Throws: ``StrapError/notConnected`` when nothing is connected,
@@ -37,7 +37,7 @@ extension Strap {
     /// while something needs live heart rate (and disarm with
     /// ``disarmRealtimeHR()`` when nothing does). Call this once after a hello lands or the link sits up
     /// with live BPM stuck at "–" forever. Fire-and-forget like every other command write:
-    /// ``didWriteValueFor`` retries it if the strap refuses the acknowledged form.
+    /// `didWriteValueFor` retries it if the strap refuses the acknowledged form.
     ///
     /// - Returns: the sequence number assigned to the write, nil when not connected.
     @discardableResult
@@ -49,7 +49,7 @@ extension Strap {
     /// payload 0x00): the reverse of ``armRealtimeHR()``. The strap stops
     /// emitting live samples, which saves strap battery when no screen needs
     /// the live BPM. Fire-and-forget like every other command write:
-    /// ``didWriteValueFor`` retries it if the strap refuses the acknowledged
+    /// `didWriteValueFor` retries it if the strap refuses the acknowledged
     /// form.
     ///
     /// - Returns: the sequence number assigned to the write, nil when not connected.
@@ -92,7 +92,7 @@ extension Strap {
     /// 5/MG: opcode 106 alone acknowledges but never starts the
     /// producer, so START_RAW_DATA (81) must go first, then the two-byte IMU
     /// selector (106). The full-sequence bisection on the test strap
-    /// (2026-12-14, ten runs via the ``armMembers`` knob) then proved which
+    /// (2026-12-14, ten runs via the `members` knob) then proved which
     /// write is load-bearing: 106, the IMU selector. Every run carrying 106
     /// flooded (52 raw frames at tally, 127 at 90 s on the full arm); every
     /// run without it was silent, including the ECG gate trio
@@ -121,7 +121,7 @@ extension Strap {
         return seq
     }
 
-    /// Halts the raw stream armed by ``armRawStream()``: STOP_RAW_DATA, the
+    /// Halts the raw stream armed by ``armRawStream(members:)``: STOP_RAW_DATA, the
     /// IMU selector back off, the ECG gate closed, generation stopped. It also
     /// switches the raw-save toggle off, which earlier versions of the arm
     /// sequence left on, so a strap armed by an older build returns to its

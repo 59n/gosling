@@ -1,4 +1,4 @@
-# AGENTS.md — integrating Gosling
+# AGENTS.md: integrating Gosling
 
 You are integrating the Gosling package into an app (or extending the
 package itself). This file is your onboarding: what to read, the invariants
@@ -15,16 +15,16 @@ v0.3.3.
 
 ## Read order
 
-1. `README.md` — what's in the box, quick start, roadmap.
-2. `MIGRATION.md` — concept map from raw CoreBluetooth and other
+1. `README.md`: what's in the box, quick start, roadmap.
+2. `MIGRATION.md`: concept map from raw CoreBluetooth and other
    clients. Start here if you maintain an
    older client.
-3. `docs/PROTOCOL.md` — the wire in one page, and `docs/API.md` — every public
-   symbol (generated: run `python3 Scripts/make_api_reference.py` after changing
-   one; `--check` fails when it is stale).
+3. The documentation site (https://59n.github.io/gosling/documentation/gosling/),
+   built from the doc comments and `Sources/Gosling/Gosling.docc`. Its
+   protocol article (`Gosling.docc/Protocol.md`) is the wire in one page.
 4. The doc comments on the types you touch. They are the source of truth
    for wire facts, and they say WHY, with the measurement.
-5. `UNKNOWNS.md` — every open question, with what would settle it. CHECK IT before you
+5. `UNKNOWNS.md`: every open question, with what would settle it. CHECK IT before you
    "discover" something: several questions are already answered here, with
    the firmware function addresses that proved them.
 

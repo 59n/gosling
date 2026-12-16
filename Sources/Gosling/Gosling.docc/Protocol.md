@@ -1,29 +1,17 @@
-# The 5.0 / MG strap protocol, as Gosling speaks it
+# The wire protocol
+
+The 5.0 and MG strap protocol, as Gosling speaks it.
 
 Everything Gosling knows about the wire, in one place: the Bluetooth services, the frame format, every
 command Gosling sends, every packet the strap sends back, and how a history sync runs. Each fact here was
 measured on our own straps (a 5.0 and an MG, firmware 50.42, 50.43.1 and 50.44.1.0) and is pinned by a
-test or a fixture in this repo. What is still unknown is in [UNKNOWNS.md](../UNKNOWNS.md); the Swift API
-built on top of this is in [API.md](API.md).
+test or a fixture in this repo. What is still unknown is in [UNKNOWNS.md](https://github.com/59n/gosling/blob/main/UNKNOWNS.md); the
+Swift types built on top of it are documented on their own pages here.
 
 Byte offsets are **frame offsets** (counted from the first byte, `0xAA`) unless a table says otherwise.
 Multi-byte numbers are little-endian.
 
-## Contents
-
-1. [Bluetooth services](#1-bluetooth-services)
-2. [Frame format](#2-frame-format)
-3. [Talking to the strap: commands and replies](#3-talking-to-the-strap-commands-and-replies)
-4. [The connect sequence](#4-the-connect-sequence)
-5. [History sync](#5-history-sync)
-6. [Packets the strap sends](#6-packets-the-strap-sends)
-7. [Stored records (type 0x2F)](#7-stored-records-type-0x2f)
-8. [Live streams](#8-live-streams)
-9. [The standard services](#9-the-standard-services)
-10. [Link behaviour](#10-link-behaviour)
-11. [What Gosling deliberately never sends](#11-what-gosling-deliberately-never-sends)
-
-## 1. Bluetooth services
+## Bluetooth services
 
 The strap's own service is `fd4b0001-cce1-4033-93ce-002d5875f58a`. Its characteristics share the same
 base UUID, differing only in the first group:
@@ -46,11 +34,11 @@ The strap also exposes three standard Bluetooth services, readable without bondi
 
 | Service | Characteristic | Content |
 |---|---|---|
-| Heart Rate `180D` | `2A37` Heart Rate Measurement | live heart rate at about 1 Hz, with R-R intervals ([§9](#9-the-standard-services)) |
+| Heart Rate `180D` | `2A37` Heart Rate Measurement | live heart rate at about 1 Hz, with R-R intervals (see The standard services below) |
 | Device Information `180A` | `2A24` model, `2A25` serial, `2A26` firmware, `2A27` hardware, `2A29` manufacturer | plain reads |
 | Battery `180F` | `2A19` Battery Level | state of charge in percent, readable and notifying |
 
-## 2. Frame format
+## Frame format
 
 Every message on the fd4b characteristics, in both directions, is one frame:
 
@@ -91,7 +79,7 @@ One more type, `0x36`, occurs in two CRC-valid frames across our captures; its m
 Gosling does not decode it. No frame of type `0x26` or `0x38`, and no frame shorter than 15 bytes,
 appears in any of our captures.
 
-## 3. Talking to the strap: commands and replies
+## Talking to the strap: commands and replies
 
 A command is a type-`0x23` frame: sequence number, command code, parameters. Gosling numbers its
 commands from 0 per connection and writes them **with response** to `fd4b0002`.
@@ -102,7 +90,7 @@ the command it answers, then a **result byte** (`0x01` success). The rest is the
 **Two-step replies.** Some commands are answered twice: first an interim reply with result `0x02`, then
 the real answer with result `0x01` and the body. In 626 of 628 captures the hello (`0x91`) and
 GET_DATA_RANGE (`0x22`) were answered this way. A client must match a reply to its command by the echoed
-sequence number AND treat result `0x02` as "not yet", not as an answer.
+sequence number and treat result `0x02` as "not yet", not as an answer.
 
 ### Commands Gosling sends
 
@@ -119,7 +107,7 @@ sequence number AND treat result `0x02` as "not yet", not as an answer.
 | `0x14` (20) | ABORT_HISTORICAL_TRANSMITS | `00` | `abortHistoricalTransmits()`, sync start |
 | `0x22` (34) | GET_DATA_RANGE | none | sync start |
 | `0x16` (22) | SEND_HISTORICAL_DATA | `00` (an empty body serves zero records) | sync start |
-| `0x17` (23) | HISTORICAL_DATA_RESULT (the ack) | 9 bytes, see [§5](#5-history-sync) | after each burst |
+| `0x17` (23) | HISTORICAL_DATA_RESULT (the ack) | 9 bytes, see History sync below | after each burst |
 | `0x13` (19) | run haptics | 12-byte pattern, revision `01` | `buzz(loops:)` |
 | `0x7A` (122) | STOP_HAPTICS | `00` | `stopBuzz()` |
 | `0x42` (66) | SET_ALARM_TIME | revision 4, 20 bytes | `armAlarm(at:alarmId:buzz:)` |
@@ -133,19 +121,19 @@ sequence number AND treat result `0x02` as "not yet", not as an answer.
 
 The 4.0's haptics command (79) is refused by the 5.0/MG with result `0x03`; `0x13` is the right one.
 
-## 4. The connect sequence
+## The connect sequence
 
 1. Connect, discover the fd4b service and the three standard ones.
-2. Subscribe to every notify characteristic listed in [§1](#1-bluetooth-services), including `2A37`
+2. Subscribe to every notify characteristic listed under Bluetooth services, including `2A37`
    and `2A19`.
 3. Write the hello (`0x91`) **with response**. The strap answers (after an interim reply, see
-   [§3](#3-talking-to-the-strap-commands-and-replies)) with a 128-byte reply carrying its identity:
+   the two-step replies above) with a 128-byte reply carrying its identity:
    serial, firmware version, battery (tenths of a percent, u32), charging, a version hash, a strap
    signature, whether it is on the wrist and, in revision-3 replies of at least 111 bytes, the
    **lock state**.
 4. Set the clock (`0x0A`). An un-clocked 5.0 refuses to store sensor data at all.
 
-## 5. History sync
+## History sync
 
 The strap keeps about 20 days of one-second records in flash. A sync drains them:
 
@@ -173,7 +161,7 @@ The `0x31` marker (offsets from frame offset 8):
 Stopping early (`0x14`, a dropped link) is non-destructive: everything not acked stays on the strap and
 comes again next sync.
 
-## 6. Packets the strap sends
+## Packets the strap sends
 
 **Events (`0x30`).** Pushed unprompted, some in pairs about two seconds after a connect:
 
@@ -188,7 +176,7 @@ comes again next sync.
 **Console lines (`0x32`).** ASCII text from the strap's debug log, on `fd4b0009` and others. Useful for
 diagnosis ("Live Steps Data On", pairing results); not a stable interface.
 
-## 7. Stored records (type 0x2F)
+## Stored records (type 0x2F)
 
 Byte 9 is the **record revision**. Gosling decodes these:
 
@@ -231,8 +219,8 @@ in the stored record 2–3 s later; and the standard signal's intervals average 
 **Step counter (57–58).** A running step count that only goes up (25,904 of 25,906 consecutive
 records). In a timed indoor walk (16 Dec 2026, about 2 min 20 s) it stayed flat while standing, rose
 1.6–1.8 per second while walking (a normal walking cadence), and offset 63 read 1 (walk) for exactly those
-seconds; it rose by about 190 over the walk. NOOP reads it the same way. Its agreement with
-a hand count of steps has not been measured yet.
+seconds. Against a hand count it rose by 198 over about 200 counted steps (within about 1%), stayed flat
+through 20 s of standing, then climbed again on stairs. NOOP reads it the same way.
 
 ### Revision 26: one second of optical waveform
 
@@ -252,11 +240,11 @@ exposed it as `RealtimeRecord.heartRate`; that is being corrected (issue #2).
 
 ### Revisions 22, 17 and 16
 
-See `PublishedRecord` and `RawEcgRecord` in [API.md](API.md): revision 22 carries a sensor blob beside
+See ``PublishedRecord`` and ``RawEcgRecord``: revision 22 carries a sensor blob beside
 the revision-18 record of the same second; 17 carries 100 filtered-ECG samples (i16); 16 carries 500
 raw ECG samples, 3 bytes each, 18-bit signed.
 
-## 8. Live streams
+## Live streams
 
 **Live heart rate (`0x28`)**, while TOGGLE_REALTIME_HR is on. Payload from offset 10: unix seconds (4),
 centiseconds (2), heart rate (1), R-R count (1), then R-R intervals in milliseconds (2 each).
@@ -280,7 +268,7 @@ scale (other clients use ±2000 °/s, 2000/32768 per count) is not yet checked a
 Some MG captures from other people carry a different revision (17, an ECG record); Gosling exposes the
 revision and decodes only what has been verified for it.
 
-## 9. The standard services
+## The standard services
 
 **Heart Rate Measurement (`2A37`)** follows the Bluetooth spec's layout: a flags byte (bit 0: 16-bit
 heart rate; bit 3: energy expended present; bit 4: R-R present), the heart rate, then optional energy
@@ -291,7 +279,7 @@ One departure from the spec: **the R-R values are milliseconds**, not the spec's
 revision-18 evidence above: the same words as the stored record). A generic spec-following parser
 reports them 2.3% short on this strap.
 
-## 10. Link behaviour
+## Link behaviour
 
 - **Reconnect cooldown: 30 seconds after a fast drop.** Reconnecting 2–10 s after a link that dropped
   soon after connecting gives a link that accepts writes and answers nothing; 30–60 s always works. A
@@ -304,7 +292,7 @@ reports them 2.3% short on this strap.
 - **One hello per link.** Sending the hello or the clock again in the middle of a history sync stops
   the strap's data flow (found by NOOP; Gosling sends each once per link).
 
-## 11. What Gosling deliberately never sends
+## What Gosling deliberately never sends
 
 Nothing that can erase, reflash, reboot or otherwise permanently change a strap: no firmware update, no
 flash erase or trim beyond the history ack, no ship mode, no reboot, no factory reset. None of those
