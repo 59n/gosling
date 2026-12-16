@@ -102,6 +102,29 @@ live under `Sources/Gosling/`, `Bundle.module` lookups need
   (all green). If you changed the transport, build the example
   app against the package too.
 
+### The documentation site
+
+The docs at https://59n.github.io/gosling/documentation/gosling/ are
+DocC, built from the doc comments and `Sources/Gosling/Gosling.docc`
+(the guides, and `Protocol.md`, the wire protocol in one page). There is
+no separate markdown reference to keep in step: change the doc comment or
+the article and the site follows on the next build.
+
+The site does not rebuild by itself. It is a prebuilt copy on the
+`gh-pages` branch of the public repo, served by GitHub Pages. After any
+docs change that reaches public `main`:
+
+1. Build it (macOS, from the package root, zero warnings expected):
+   `swift package --allow-writing-to-directory ./site generate-documentation --target Gosling --disable-indexing --transform-for-static-hosting --hosting-base-path gosling --output-path ./site`
+2. Copy `site/` into a checkout of `gh-pages`, keeping two files the
+   build does not make: an empty `.nojekyll`, and the root `index.html`,
+   which only redirects to `documentation/gosling/`.
+3. Commit and push `gh-pages`. Pages republishes within a minute or two.
+
+A symbol link (double backticks) to something that is not public, or to
+a renamed method, is a build warning and renders as plain text. Fix the
+link, or use single backticks for code that has no page.
+
 ## Audit checklist (from issues #1–#5)
 
 Five outside reports in one day found bugs that every test here passed. Each came
