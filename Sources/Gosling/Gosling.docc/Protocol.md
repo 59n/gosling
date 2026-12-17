@@ -218,7 +218,7 @@ captures. In our 26,905 captured stored records only 18, 26 and 22 occur.
 | 73–74 | 2 | skin temperature, °C × 100 |
 | 75–76 | 2 | optical drive or fit level, u16, steps of 16 (see below) |
 | 79 | 1 | SpO2 burst marker: one value inside a burst, 6 otherwise; the value differs by strap |
-| 81 | 1 | the strap's own sleep state: bits 4–5 stage, bits 0–1 on-wrist, bits 2–3 wake quality |
+| 81 | 1 | the strap's own sleep state: bits 4–5 stage, bits 2–3 sustained walk, bits 0–1 movement (see below) |
 | 82 | 1 | SpO2, percent (70–100); 0 = no measurement, other values are status codes (see below) |
 
 **R-R unit.** Milliseconds, proven three ways on 50.44 captures: over 517 one-minute windows where every
@@ -250,7 +250,17 @@ figure to 0.09 points on average over 10 nights on the second strap. Offset 79 m
 **Offset 75–76.** A u16 in steps of 16 (every one of our records) that follows how the strap sits, not
 sleep: on a second strap 1,888–2,400 on the wrist, 1,104 on a bicep band, 848 with the band tightened and
 1,248 loosened (issue #6). Our asleep records hold 1,888 or 1,616. It looks like an optical drive or fit
-level; Gosling keeps it raw.
+level; Gosling keeps it raw. The value 3072 is different: it shows up on the one or two records written
+when the strap starts storing again after a pause, and those records repeat the heart rate from before
+the pause. On a second strap that happens on every re-wear, followed by about 11 s with no records
+(issue #7). Ours also writes it after pauses with no heart rate on either side, and not after every
+pause (13 of 56 gaps of 10 s or more), so treat it as "storage resumed, stale copy" and skip those records.
+
+**Sleep state (81).** Bits 4–5 are the strap's sleep stage. The low nibble was first read as on-wrist
+(bits 0–1) and wake quality (bits 2–3); both readings were wrong (issue #7, checked on our 56,693
+records). Bits 2–3 are a sustained-walking level: never set outside `awake`, and offset 63 reads walk on
+95% of the seconds where they read 3. Bit 0 follows movement: set seconds are walking 22% of the time
+against 4%, and it is set on 31% of awake records but 3% of asleep ones. Bit 1 has never been seen set.
 
 ### Revision 26: one second of optical waveform
 

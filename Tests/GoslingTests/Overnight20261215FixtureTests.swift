@@ -42,13 +42,12 @@ final class Overnight20261215FixtureTests: XCTestCase {
         XCTAssertEqual(recs[5].sleepState.stage, .up)         // 09:33, the blip
     }
 
-    /// Every record on this wear carries on-wrist 0 (bits 0-1): the
-    /// strap was worn, but the byte says the detector was not reporting
-    /// on-wrist these seconds. The captures only ever carry 0 and 1,
-    /// and this fixture pins the 0 side of real worn records.
-    func testOnWristBitsAreZero() throws {
+    /// Every record in this fixture carries movement 0 (bits 0-1).
+    /// Bit 0 follows movement, not wear (issue #7), so a worn strap
+    /// reading 0 is expected, not a detector gap.
+    func testMovementBitsAreZero() throws {
         for record in try records() {
-            XCTAssertEqual(record.sleepState.onWrist, 0)
+            XCTAssertEqual(record.sleepState.movement, 0)
         }
     }
 

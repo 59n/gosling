@@ -81,8 +81,8 @@ public struct HistoricalRecord: Equatable, Sendable {
     ///
     /// ```
     /// bits 4-5  sleep stage   (0 awake, 1 still, 2 asleep, 3 up)
-    /// bits 2-3  wake quality  (raw, meaning unpinned)
-    /// bits 0-1  on-wrist      (0..3, raw)
+    /// bits 2-3  sustained walk (raw 0..3)
+    /// bits 0-1  movement       (raw 0..3; bit 1 never seen set)
     /// ```
     ///
     /// The Dec 15 overnight capture attested all four against a written-down lights-out:
@@ -90,6 +90,11 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// 05:28), the strap flips to `asleep` nine minutes after lights-out
     /// and holds it for the whole ~4-hour night (16,286 records), and a
     /// 14-minute `up` blip at 09:31...09:45 matches a restless stretch.
+    ///
+    /// The low nibble was first read as on-wrist and wake quality. Issue
+    /// #7 (a second strap, ~93,000 records and 11 scored nights) showed
+    /// both readings were wrong, and our own 56,693 records agree; see
+    /// ``sustainedWalk`` and ``movement``.
     public struct SleepState: Equatable, Sendable {
         /// What the strap decided about this second. All four values are now observed in captures and
         /// match the wearer's written-down schedule (Dec 15 overnight).
@@ -110,13 +115,37 @@ public struct HistoricalRecord: Equatable, Sendable {
         /// 0...3 (never observed; the enum leaves the door open).
         public let stage: Stage?
 
-        /// Bits 0-1: the on-wrist state, raw 0...3; the capture carries
-        /// only 0 and 1.
-        public let onWrist: UInt8
+        /// Bits 0-1, raw 0...3. Bit 0 follows movement, not wear: the
+        /// strap stores no record while it is off the body on a second
+        /// strap, yet the bit flips constantly in history. Across our
+        /// 56,693 records, seconds with bit 0 set are walking 22% of the
+        /// time (4% when clear), average 0.52 on ``motionIntensity``
+        /// (0.08 when clear) and carry an R-R interval 20% of the time
+        /// (62% when clear). It is set on 31% of awake records and 3% of
+        /// asleep ones. Some of those awake seconds show no motion, so it
+        /// may be a movement or arousal flag rather than pure motion
+        /// (issue #7). Bit 1 has never been seen set on either strap.
+        public let movement: UInt8
 
-        /// Bits 2-3: wake quality, raw. Meaning unpinned (nobody has
-        /// measured what scales it).
-        public let wakeQuality: UInt8
+        /// Bits 2-3, raw 0...3: sustained walking. Never set outside the
+        /// `awake` stage (11 nights on a second strap, all of ours). On
+        /// our records the walking class (``HistoricalRecord/activity``)
+        /// is set on 95% of the value-3 seconds and 69% of value 2,
+        /// against 5% when the bits are 0, and the step counter rises
+        /// 1.76 per second with them set. What separates 1, 2 and 3 is
+        /// open: our strap mostly reports 3, the second strap mostly 2
+        /// (issue #7).
+        public let sustainedWalk: UInt8
+
+        /// The old name of ``movement``, from before issue #7 showed
+        /// bit 0 is not a wear flag.
+        @available(*, deprecated, renamed: "movement")
+        public var onWrist: UInt8 { movement }
+
+        /// The old name of ``sustainedWalk``, from before issue #7 tied
+        /// these bits to walking.
+        @available(*, deprecated, renamed: "sustainedWalk")
+        public var wakeQuality: UInt8 { sustainedWalk }
     }
 
     // MARK: - Attested fields
@@ -363,8 +392,8 @@ public struct HistoricalRecord: Equatable, Sendable {
         let packed = bytes[81]
         self.sleepState = SleepState(
             stage: SleepState.Stage(rawValue: (packed >> 4) & 0x03),
-            onWrist: packed & 0x03,
-            wakeQuality: (packed >> 2) & 0x03)
+            movement: packed & 0x03,
+            sustainedWalk: (packed >> 2) & 0x03)
 
         self.stepCounter = Frame.le16(bytes, 57)
         self.unknownWord59 = Frame.le16(bytes, 59)

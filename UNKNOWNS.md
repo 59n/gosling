@@ -47,6 +47,12 @@ strap, firmware 50.44.1.0.
   pair seen here is a typical wrist value, not a sleep marker.
   *Remaining:* the exact meaning of @75 (drive current or a fit level) and
   of @77..80, and why the @79 marker differs between straps.
+- **The sleep state's low nibble (@81 bits 0..3).** Pinned (issue #7,
+  checked on our records): bits 2..3 are a sustained-walking level, bit 0
+  follows movement, bit 1 is never set. *Remaining:* what separates walk
+  levels 1, 2 and 3 (ours mostly 3, a second strap mostly 2), and whether
+  bit 0 is motion or arousal. Also open: why @75 = 3072 (the stale records
+  after a storage pause) follows only some pauses (13 of 56 here).
 - **The undecoded tails.** These stay raw on purpose: the historical head
   flags (@19..21), the cardiac/status block (@33..40), the status words
   (@75..80), the unknown words (@59..62; @57 is the step counter, which

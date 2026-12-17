@@ -168,8 +168,9 @@ yourself).
 - **Command writes sent twice, the heart-rate flag bits, and the history and reconnect edge cases**
   (issues #3, #4 and #5): CreasyBear ([@CreasyBear](https://github.com/CreasyBear)).
 - **SpO2 status codes and timing, the step counter's resets, offset 75, and the battery pack's event**
-  (issue #6, checked against a second strap and the maker's own nightly figures): pouet
-  ([@0815120d1901](https://github.com/0815120d1901)).
+  (issue #6, checked against a second strap and the maker's own nightly figures), and **what the sleep
+  state's low bits really track, plus the stale records after a storage pause** (issue #7, checked on our
+  own captures): pouet ([@0815120d1901](https://github.com/0815120d1901)).
 - **The 5.0/MG's millisecond RR on 0x2A37**: from NOOP's `Whoop5RR` capture analysis. NOOP's field reports
   also confirmed two of the #5 fixes: stale notify subscriptions after a state restoration (their #613) and
   a reconnect left pending so it survives suspension (their #1413).

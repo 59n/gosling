@@ -2,7 +2,7 @@
 ///
 /// # What these are
 ///
-/// While the raw stream is armed (``Strap/armRawStream()``: START_RAW_DATA
+/// While the raw stream is armed (``Strap/armRawStream(members:)``: START_RAW_DATA
 /// then the two-byte IMU selector, the hardware-verified order on 5/MG), the
 /// strap floods fixed-size records carrying an i16-LE sample series. The one
 /// layout decoded so far is the revision-17 ECG record ("R17"), observed on an MG: exactly 240 bytes, a fixed 26-byte header (sequence, strap

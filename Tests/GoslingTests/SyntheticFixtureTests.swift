@@ -25,7 +25,7 @@ final class SyntheticFixtureTests: XCTestCase {
         XCTAssertEqual(night.temperatureAuxiliary2, 33.2, accuracy: 0.01)
         XCTAssertEqual(night.skinTemperature, 33.05, accuracy: 0.01)
         XCTAssertEqual(night.sleepState.stage, .awake)
-        XCTAssertEqual(night.sleepState.onWrist, 1)
+        XCTAssertEqual(night.sleepState.movement, 1)
     }
 
     /// The synthetic no-beat record: HR byte 0 and RR count 0 decode
@@ -38,7 +38,7 @@ final class SyntheticFixtureTests: XCTestCase {
         }
         XCTAssertNil(noBeat.heartRate)
         XCTAssertTrue(noBeat.rrIntervals.isEmpty)
-        XCTAssertEqual(noBeat.sleepState.onWrist, 0, "off-wrist, like the capture's no-beat record")
+        XCTAssertEqual(noBeat.sleepState.movement, 0, "movement bit clear, like the capture's no-beat record")
     }
 
     // MARK: - synthetic-realtime-ppg
