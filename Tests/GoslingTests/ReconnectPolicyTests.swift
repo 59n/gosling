@@ -41,6 +41,69 @@ final class ReconnectPolicyTests: XCTestCase {
                        .connectNow)
     }
 
+    // MARK: ReconnectPolicy.failedConnect retry decision
+
+    /// The field case (Kern report K-FA1E): a settled link drops, the
+    /// pending connect FAILS ("Failed to encrypt the connection"). The
+    /// attempt must be retried, not terminal — otherwise the retry chain
+    /// dies on the first failed shot and the strap stays dead until a
+    /// fresh session.
+    func testFailedConnectRetriesWhenIdle() {
+        XCTAssertTrue(ReconnectPolicy.retriesFailedConnect(
+            autoReconnect: true,
+            manuallyDisconnected: false,
+            reconnectScheduled: false,
+            hasTarget: true))
+    }
+
+    /// Auto-reconnect off: the failure is terminal, as before.
+    func testFailedConnectWithAutoReconnectOffIsTerminal() {
+        XCTAssertFalse(ReconnectPolicy.retriesFailedConnect(
+            autoReconnect: false,
+            manuallyDisconnected: false,
+            reconnectScheduled: false,
+            hasTarget: true))
+    }
+
+    /// A deliberate disconnect wins over the retry: the caller asked to be
+    /// done, the failure must not resurrect the link.
+    func testFailedConnectAfterManualDisconnectIsTerminal() {
+        XCTAssertFalse(ReconnectPolicy.retriesFailedConnect(
+            autoReconnect: true,
+            manuallyDisconnected: true,
+            reconnectScheduled: false,
+            hasTarget: true))
+    }
+
+    /// A reconnect already in flight: the failure must not stack a second
+    /// timer on top of it.
+    func testFailedConnectWithReconnectScheduledIsTerminal() {
+        XCTAssertFalse(ReconnectPolicy.retriesFailedConnect(
+            autoReconnect: true,
+            manuallyDisconnected: false,
+            reconnectScheduled: true,
+            hasTarget: true))
+    }
+
+    /// No peripheral to retry with (the wanted one was never adopted):
+    /// terminal, the same shape as the drop path's no-peripheral guard.
+    func testFailedConnectWithNoTargetIsTerminal() {
+        XCTAssertFalse(ReconnectPolicy.retriesFailedConnect(
+            autoReconnect: true,
+            manuallyDisconnected: false,
+            reconnectScheduled: false,
+            hasTarget: false))
+    }
+
+    /// The retry for a failed attempt waits the measured cooldown: no link
+    /// ever came up, so there is no lifetime to lean on. The fast-cycle
+    /// pattern the cooldown was measured for is exactly what a chain of
+    /// failed connects can become.
+    func testFailedConnectRetryWaitsTheCooldown() {
+        XCTAssertEqual(ReconnectPolicy.step(linkLifetime: nil),
+                       .connectAfter(LinkEtiquette.reconnectCooldown))
+    }
+
     // MARK: NotifyPlan
 
     /// A fresh link subscribes with a single write, whether or not the

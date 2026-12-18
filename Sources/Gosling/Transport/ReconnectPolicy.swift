@@ -32,6 +32,25 @@ enum ReconnectPolicy {
         guard let lifetime = linkLifetime, lifetime >= cooldown else { return .connectAfter(cooldown) }
         return .connectNow
     }
+
+    /// Whether a FAILED connect attempt schedules a retry instead of ending
+    /// in the terminal ``ConnectionPhase/failed(_:)``.
+    ///
+    /// A failed attempt (an encryption failure, a timeout while pairing, the
+    /// strap answering nothing) is a drop like any other: the link never came
+    /// up, so the retry waits the measured cooldown (``step(linkLifetime:)``
+    /// with no lifetime). Ending instead killed the whole retry chain on the
+    /// first failed shot, and the strap stayed dead until the app built a
+    /// fresh session. The conditions mirror ``scheduleReconnect``'s own
+    /// guards: auto-reconnect on, not a deliberate disconnect, no reconnect
+    /// already in flight, and a peripheral to retry with.
+    /// - Returns: true when the attempt should be retried after the cooldown.
+    static func retriesFailedConnect(autoReconnect: Bool,
+                                     manuallyDisconnected: Bool,
+                                     reconnectScheduled: Bool,
+                                     hasTarget: Bool) -> Bool {
+        autoReconnect && !manuallyDisconnected && !reconnectScheduled && hasTarget
+    }
 }
 
 /// The notify writes for one characteristic on a subscription pass.

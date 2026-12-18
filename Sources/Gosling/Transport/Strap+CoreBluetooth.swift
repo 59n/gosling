@@ -180,12 +180,28 @@ extension Strap: CBCentralManagerDelegate {
 
     /// A connect attempt failed. CoreBluetooth calls this; an app never does.
     ///
-    /// The phase becomes ``ConnectionPhase/failed(_:)`` and ``onDisconnect`` fires
-    /// with the error.
+    /// A failed attempt is a drop like any other: ``onDisconnect`` fires with
+    /// the error and, when ``autoReconnect`` is on and nothing else is
+    /// already scheduling a reconnect, the retry goes out after the measured
+    /// cooldown (``ReconnectPolicy/retriesFailedConnect``). Only when no
+    /// retry is due does the phase become ``ConnectionPhase/failed(_:)``.
     nonisolated public func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
-            setPhase(.failed(error?.localizedDescription ?? "connect failed"))
+            let message = error?.localizedDescription ?? "connect failed"
             onDisconnect?(error)
+            guard ReconnectPolicy.retriesFailedConnect(
+                autoReconnect: autoReconnect,
+                manuallyDisconnected: manuallyDisconnected,
+                reconnectScheduled: reconnectScheduled,
+                hasTarget: (peripheral ?? wantedPeripheral) != nil
+            ) else {
+                setPhase(.failed(message))
+                return
+            }
+            // No link ever came up, so there is no lifetime to measure: the
+            // policy waits the cooldown before the next attempt.
+            onLog?("connect attempt failed (\(message)) — retrying after the cooldown")
+            scheduleReconnect()
         }
     }
 
@@ -219,12 +235,18 @@ extension Strap: CBCentralManagerDelegate {
     /// with a pending connect (no timeout, survives app suspension); a
     /// short-lived link (or one that never came up) waits the cooldown
     /// first. See ``ReconnectPolicy``.
+    ///
+    /// The target is the connected peripheral when there is one, else the
+    /// wanted one: a connect that FAILED never set ``peripheral``, so a
+    /// first-connect retry (``didFailToConnect``) leans on
+    /// ``wantedPeripheral``, which every connect path sets before issuing
+    /// the connect.
     @MainActor private func scheduleReconnect(linkLifetime: TimeInterval? = nil) {
         guard autoReconnect, !manuallyDisconnected, !reconnectScheduled else {
             setPhase(.disconnected)
             return
         }
-        guard let peripheral, let manager else {
+        guard let target = peripheral ?? wantedPeripheral, let manager else {
             setPhase(.failed("link dropped with no peripheral to reconnect"))
             return
         }
@@ -236,7 +258,7 @@ extension Strap: CBCentralManagerDelegate {
             commandWrites.reset()
             clockedThisLink = false
             setPhase(.connecting)
-            manager.connect(peripheral)
+            manager.connect(target)
             if let lifetime = linkLifetime {
                 onLog?("link dropped after \(Int(lifetime))s up: connect left pending, it completes when the strap is back")
             }
@@ -255,7 +277,7 @@ extension Strap: CBCentralManagerDelegate {
                     self.commandWrites.reset()
                     self.clockedThisLink = false
                     self.setPhase(.connecting)
-                    manager.connect(peripheral)
+                    manager.connect(target)
                 }
             }
         }

@@ -188,9 +188,13 @@ import Foundation
         /// error on ``onDisconnect``.
         case reconnecting(after: TimeInterval)
         /// The connect attempt failed outright (no answer, peripheral
-        /// gone). The associated value is the error's description. A
-        /// failed first connect does not retry; call ``connect(to:)``
-        /// again. A failed reconnect behaves the same way.
+        /// gone) and no retry is due: ``autoReconnect`` is false, a
+        /// deliberate ``disconnect()`` is in effect, or there is no
+        /// peripheral left to retry with. The associated value is the
+        /// error's description. While ``autoReconnect`` is true a failed
+        /// attempt schedules a retry after the measured cooldown instead
+        /// (see ``ReconnectPolicy/retriesFailedConnect``); this phase is
+        /// only reached when that retry is not due.
         case failed(String)
     }
 
