@@ -20,7 +20,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.3. Everything below exists and has tests.
+Version 0.3.4. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
