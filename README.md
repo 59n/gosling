@@ -153,8 +153,8 @@ firmware 50.44 and newer.
 
 ## What's next
 
-The open questions all need a strap: which axis is which in the raw motion data, what the raw stream's
-third metadata field means, an 88-byte real-time frame in the wild, and an ECG capture with good skin
+The open questions all need a strap: which axis is which in the raw gyroscope data, a revision-20
+optical record from a night's sleep, an 88-byte real-time frame in the wild, and an ECG capture with good skin
 contact. Each one closes an entry in [UNKNOWNS.md](UNKNOWNS.md).
 
 Not planned: WHOOP 4.0 support, health scoring (that's your app's job) and running off the main thread (hop
@@ -171,6 +171,11 @@ yourself).
   (issue #6, checked against a second strap and the maker's own nightly figures), and **what the sleep
   state's low bits really track, plus the stale records after a storage pause** (issue #7, checked on our
   own captures): 0815120d1901 ([@0815120d1901](https://github.com/0815120d1901)).
+- **The sub-second timestamp, the two-channel optical baseline, the ECG status fields, the revision-20
+  layout and the config commands** (issue #8; what we could test is checked on our own captures): app610
+  ([@app610](https://github.com/app610)). The per-second record figures quoted from outside come from
+  digitalerdude's ([@digitalerdude](https://github.com/digitalerdude)) public WHOOP 5.0 capture (NOOP
+  issue #103).
 - **The 5.0/MG's millisecond RR on 0x2A37**: from NOOP's `Whoop5RR` capture analysis. NOOP's field reports
   also confirmed two of the #5 fixes: stale notify subscriptions after a state restoration (their #613) and
   a reconnect left pending so it survives suspension (their #1413).

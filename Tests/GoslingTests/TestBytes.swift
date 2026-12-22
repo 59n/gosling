@@ -24,7 +24,9 @@ enum HistoricalTestBytes {
         skinTemp: UInt16 = 3305,
         sleepByte: UInt8 = 0x01,
         spo2: UInt8 = 0,
-        stepCounter: UInt16 = 0
+        stepCounter: UInt16 = 0,
+        subsecond: UInt16 = 0,
+        headByte: UInt8 = 0
     ) -> [UInt8] {
         var p = [UInt8](repeatElement(0, count: 112))
         func put32(_ v: UInt32, _ off: Int) {
@@ -40,6 +42,8 @@ enum HistoricalTestBytes {
         p[1] = 0x12                                       // frame offset 9: marker
         put32(recordIndex, 11)
         put32(unixTime, 15)
+        put16(subsecond, 19)                              // @19-20
+        p[21 - 8] = headByte                              // @21
         p[22 - 8] = heartRate
         let count = rrCount ?? (rr1 > 0 || rr2 > 0 ? 2 : 0)
         p[23 - 8] = count

@@ -21,8 +21,13 @@
 /// The test strap's rev-21 golden frame (2026-12-14) attests that rev 21 is
 /// a DIFFERENT shape, not a shifted R17: six fixed 100-element arrays behind
 /// a 20-byte header. The six arrays are a 6-axis IMU's samples (three accel
-/// axes + three gyro axes, in 100-sample bursts); axis order and the metadata's third
-/// field (517) stay open. Full testimony in UNKNOWNS.md.
+/// axes + three gyro axes, in 100-sample bursts); the gyroscope's axis order
+/// and unit stay open. The 12 bytes of block metadata are pinned
+/// (see `Protocol.md`, and issue #8 agrees): capacity
+/// u16 (constant 100), live sample count u16 (the gyro block's varies:
+/// 100 in 211 of our 216 live rev-21 records, 99 in 4, 0 in 1), then the sensor
+/// id and flags bytes (accelerometer 3/0, gyroscope 5/2, the pair that
+/// reads 0x0205). Full testimony in UNKNOWNS.md.
 ///
 /// # Wire layout (frame offsets; the inner record starts at offset 8)
 ///

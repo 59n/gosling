@@ -16,7 +16,13 @@ import Foundation
 /// ``PublishedRecord``; a Dec 15 finger capture carried 0x11 (every
 /// frame's samples zero: the filter had no beats to filter), and a
 /// Dec 15 drain capture carried 0x16. Marker 0x10 decodes to
-/// ``RawEcgRecord``.
+/// ``RawEcgRecord``. Markers 0x14 (raw optical, 2,140 bytes, issue #8)
+/// and 0x15 (motion sensors, the live raw stream's layout) are not
+/// decoded here; those frames arrive as
+/// ``HistorySync/Event/unparsedRecord(_:)``. UNKNOWNS.md has the layout
+/// of the first.
+/// (The marker byte is the record family number other clients write as
+/// R16/R17/R18/R20/R21/R22: 0x10, 0x11, 0x12, 0x14, 0x15, 0x16.)
 ///
 /// Each shape is its own type with its own doc comment carrying the
 /// attestation (capture statistics, golden bytes). This enum is the wire-level facade: ``Frame/dataPacket``

@@ -3,7 +3,11 @@
 An honest harness documents where the wire has not been pinned yet. This
 file is that list. Every entry says what is unknown, what we have instead,
 and what would settle it. Everything here comes from captured frames on one
-strap, firmware 50.44.1.0.
+strap, firmware 50.44.1.0, except for items marked as reported from
+elsewhere. Those from issue #8 (app610) rest on two sources: app610's own
+MG (50.44.1.0) and digitalerdude's public WHOOP 5.0 capture (NOOP issue
+#103, firmware unknown). Each entry says whether we could check the claim
+on our own captures.
 
 ## The sensor streams
 
@@ -16,8 +20,8 @@ strap, firmware 50.44.1.0.
   on this strap `armRawStream()` delivers revision-21 records (not the
   revision-17 layout other clients describe), 1232 bytes: a 20-byte header,
   three i16-LE accelerometer arrays of 100 samples at record offsets 20,
-  220 and 420, 12 bytes of metadata at 620 (100, 99, 517, 0, 0, 0), then
-  three gyroscope arrays from 632. Accelerometer counts are 4096 per g
+  220 and 420, 12 bytes of metadata at 620, then three gyroscope arrays
+  from 632. Accelerometer counts are 4096 per g
   (the ICM-45686's ±8 g range), and the three arrays are x, y, z in the
   same order and sign as `HistoricalRecord.gravity`: over 216 seconds of a
   worn strap (2026-12-15), each record's mean / 4096 matched the stored
@@ -25,9 +29,14 @@ strap, firmware 50.44.1.0.
   0.009 g); every other axis order or sign was 0.44 g or worse, and one
   second off was 0.19 g. So the stored gravity is the per-second mean of
   this stream. Claim by noah (@allen3clix), checked here on our own
-  captures. *Remaining:* the gyroscope's axis order and unit, the two
-  sample counts in the metadata (100 and 99 here), and the third field
-  (517). *Settled by:* a capture with a known rotation.
+  captures. The metadata is settled too (see `Protocol.md`; issue #8
+  agrees): capacity u16 (always 100), sample count u16, then sensor id 3
+  (accelerometer) or 5 (gyroscope) with flags 0 or 2; id 5 and flags 2 are
+  the bytes that read 517. The two counts are independent. The gyroscope's
+  was 100 in 211 of our 216 live records, 99 in 4 and 0 in 1; in our 1,385
+  stored ones, 100 in 1,380, 99 in 2 and 0 in 3. When it is 0 the gyroscope
+  arrays are all zero. *Remaining:* the gyroscope's axis order and unit.
+  *Settled by:* a capture with a known rotation.
 - **When the raw stream flows.** Of the arm writes, write 106 is the
   one the stream depends on (ten bisection runs: every run carrying it
   streamed, every run without it was silent). The stream also needs the
@@ -53,12 +62,22 @@ strap, firmware 50.44.1.0.
   levels 1, 2 and 3 (ours mostly 3, a second strap mostly 2), and whether
   bit 0 is motion or arousal. Also open: why @75 = 3072 (the stale records
   after a storage pause) follows only some pauses (13 of 56 here).
+- **The head byte @21.** The u16 before it (@19..20) is settled: the
+  sub-second part of the timestamp, see `HistoricalRecord.subsecond`. @21
+  itself is 0 in all 56,745 of our stored records and in all 18,602 of
+  digitalerdude's public capture.
 - **The undecoded tails.** These stay raw on purpose: the historical head
-  flags (@19..21), the cardiac/status block (@33..40), the status words
+  byte (@21, above), the cardiac/status block (@33..40), the status words
   (@75..80), the unknown words (@59..62; @57 is the step counter, which
   resets to 0), and the trailing float (@113..116: on an
   overnight wear it runs -5.29..-1.89 and climbs with HR, corr 0.62, about
   0.02 per BPM; weaker with motion, corr 0.33; not a temperature).
+  Also open: bits 4 and 7 of the flags byte @36. Bit 7 is set in ~96% of
+  digitalerdude's public 5.0 capture and never on our strap or app610's MG
+  (both 50.44.1.0); bit 4 is set in ~2% of app610's records and never in
+  ours or the public capture (issue #8). Neither is a heart-rate or R-R
+  validity flag. *Settled by:* captures that set them, with a known model
+  and firmware.
 - **The SpO2 status codes.** `HistoricalRecord.sleepSpO2` is settled:
   bursts of exactly 30 records every 20 minutes, the first 19.6 minutes
   after the sleep state turns asleep, never while awake (two straps,
@@ -74,8 +93,46 @@ strap, firmware 50.44.1.0.
   profile.
 - **ECG.** Raw-ECG (marker 0x10) and filtered-ECG (marker 0x11) shapes are
   decoded from a finger-on capture, but its contact was weak: no beats, so
-  the filtered samples are all zero. *Settled by:* a capture with good
-  contact.
+  the filtered samples are all zero. The status block's field names now
+  come from issue #8 (grade, state bits, electrode contact, verdict,
+  classifier state, progress, unreadable reasons, average and live HR). We
+  can't confirm them: the whole block is 0 in all 2,369 raw-ECG records we
+  hold, so the classifier never ran. The R16 tail is a count (0, 10 or 11),
+  then 11 I and 11 Q halfwords holding that many entries, little-endian
+  (neighbouring entries differ by 5 on average that way, by 1,975 the other
+  way). *Remaining:* what the I and Q stream measures.
+  *Settled by:* a capture with good contact.
+- **The R20 optical record (marker 0x14).** Layout reported by app610
+  (issue #8) and checked on 1,385 records of ours: 2,140 bytes, a 26-byte
+  header, five 422-byte blocks at frame 26, 448, 870, 1292 and 1714, CRC at
+  2136. Each block is a 21-byte head, slot A (50 × i32), slot B (50 × i32)
+  and one zero byte. The head as reported:
+
+  | Offset in block | Type | Field |
+  |---|---|---|
+  | 0 | u8 | samples per slot, 0-50 |
+  | 1 / 4 | u8 | LED select A / B |
+  | 2 / 5 | u16 | LED drive step A / B |
+  | 7 / 14 | u8 | detector select A / B |
+  | 8 / 15 | u32 | range A / B (16 or 32) |
+  | 12 / 19 | i16 | offset A / B (0, 800, 1600, 2400) |
+
+  Confirmed on ours: the sample counts are [25, 0, 0, 25, 25] in every
+  record and match the filled samples, header @23 is 25 (samples per second)
+  with @10 = 0x81, block 0's drive B is always twice A, block 3's drive is
+  zero, and the ranges and offsets take only the values above. app610 also
+  sees 50 per second with @10 = 0x01.
+  *Remaining:* which wavelength each block is. In one night on one strap
+  app610 saw blocks 1 and 2 fill for ~30 records every 20 minutes during
+  sleep, in step with the @82 SpO2 bursts, so they may be the SpO2 red/IR
+  pair. None of ours were recorded asleep and those blocks are empty; we don't
+  know what had switched them on: nothing in that capture did.
+  app610 gets them by writing 107 (ENABLE_OPTICAL_DATA) `01 01`, then 81
+  (START_RAW_DATA) `02`, a u32 LE timeout in ms and `00 00 00`; the records
+  then arrive with the normal history sync. To stop: 82 `01`, then 107
+  `01 00`. It uses a lot of the strap's storage and more battery. We have
+  not tried this and Gosling does not send it.
+  *Settled by:* R20 records from a night's sleep.
 
 ## The event codes
 
@@ -93,6 +150,19 @@ strap, firmware 50.44.1.0.
 
 ## The protocol's edges
 
+- **Config verbs (documented, not exposed).** From issue #8 (app610):
+  `SET_FF_VALUE` 0x78 (`01`, a flag name ASCII NUL-padded to 32, an
+  ASCII-digit value, 7 zeros), `GET_FF_VALUE` 0x80 to read a flag back, and
+  `SET_DEVICE_CONFIG` 0x77 (`01`, a key padded to 32, one value byte). The
+  first two match one research session of ours, where every write read back
+  as sent; 0x77 we have never captured. app610 also reports that the
+  official client writes 16 flags after the hello, and that the device
+  setting `whoop_live_hr_in_adv_ind_pkt` makes the strap advertise standard
+  HR. Values persist on the strap and an ACK does not prove what was
+  stored, so read back after every write. Gosling wraps none of them.
+  *Remaining:* what the values mean. app610 reports `enable_r22_packets` =
+  '2' opens revision 22; our strap sent none at '2' (6,797 records) and one
+  a second at '1'. app610 confirmed '0' = off for device settings only.
 - **Locked straps.** A LOCKED strap answers the hello and refuses history
   and live streams. What else it accepts has not been tested.
 - **WHOOP 4.0.** Out of scope on purpose: a different protocol, covered by other

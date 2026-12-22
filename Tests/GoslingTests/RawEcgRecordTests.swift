@@ -33,8 +33,7 @@ final class RawEcgRecordTests: XCTestCase {
         XCTAssertEqual(record.subCommand, 0x83)
         XCTAssertEqual(record.sequence, 4_006_905)
         XCTAssertEqual(record.unixTime, 1_797_300_084)      // Dec 14 2026 evening
-        XCTAssertEqual(record.headWordC, 21_626)
-        XCTAssertEqual(record.statusFlags, 0)
+        XCTAssertEqual(record.subsecond, 21_626)            // same second's historical record carries it too
         XCTAssertEqual(record.statusBytes, [UInt8](repeatElement(0, count: 9)))
         XCTAssertEqual(record.sampleCount, 0)
         XCTAssertEqual(record.samples.count, 500)

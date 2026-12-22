@@ -13,11 +13,12 @@ import Foundation
 ///
 /// # What is NOT here
 ///
-/// The bytes with no attested meaning: the head flags (@19..21), the
-/// cardiac/status block (@33..40), the three status words (@75..80), the
-/// marker-and-optical tail (@104..119) and the unknown words (@59..62).
-/// They ship raw as ``undecodedTail`` plus the named raw words below, so
-/// nothing is hidden and nothing is invented. See UNKNOWNS.md.
+/// The bytes with no attested meaning: the head byte @21 (constant 0 in
+/// every captured record), the cardiac/status block (@33..40), the three
+/// status words (@75..80), the marker-and-optical tail (@104..119) and
+/// the unknown words (@59..62). They ship raw as ``undecodedTail`` plus
+/// the named raw words below, so nothing is hidden and nothing is
+/// invented. See UNKNOWNS.md.
 public struct HistoricalRecord: Equatable, Sendable {
     // MARK: - Nested types
 
@@ -161,9 +162,21 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// range.
     public let unixTime: UInt32
 
+    /// The sub-second part of ``unixTime``: u16 LE at frame offsets
+    /// 19-20, in 32,768ths of a second. Reported by app610 (issue #8) and
+    /// confirmed on our own 56,745 stored records: values run 0...32440 in
+    /// steps of 327 or 328 (32768 / 100, so the clock counts hundredths),
+    /// and stay the same from one second to the next except for a drift
+    /// step now and then and a rare jump of about 1638 (5 hundredths).
+    ///
+    /// The ECG records carry the same stamp: in all 479 seconds of our
+    /// finger capture that hold more than one record shape, the raw-ECG,
+    /// filtered-ECG and historical records agree.
+    public let subsecond: UInt16
+
     /// The heart rate the strap measured this second, in BPM: the raw
     /// byte at frame offset 22. Nil when the byte is 0 (no beat detected
-    /// that second, ~58% of night records).
+    /// that second: 696 of our 56,745 stored records).
     ///
     /// @22 is not an SpO2 byte: across all Dec 14 captures @22 spans 0...133 with night
     /// values 59...67 and afternoon values 57...64, never entering the
@@ -268,9 +281,23 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// (0/32/64/96/128/160/224 observed) stay unnamed.
     public let cardiacFlags: UInt8
 
-    /// HR quality flags byte (frame offset 36), raw. Bit 7 is set in 0 of
-    /// 11,656 records, so gosling ships the byte verbatim and claims
-    /// nothing.
+    /// Flags byte at frame offset 36, raw. No bit has a settled meaning,
+    /// and none is a heart-rate or R-R validity flag: do not gate on it.
+    ///
+    /// What the bits do differs between captures (issue #8):
+    ///
+    /// ```
+    ///                             bit 7          bit 4
+    /// our strap, 50.44.1.0        never set      never set   (56,745 records)
+    /// app610's MG, 50.44.1.0      never set      set in ~2%
+    /// digitalerdude's public 5.0  set in ~96%    never set   (18,602 records)
+    /// capture, firmware unknown
+    /// ```
+    ///
+    /// In the public capture a clear bit 7 goes with R-R count 0 (70.3% of
+    /// records against 19.8% when set). On our strap it is always clear and
+    /// R-R intervals and ``heartRateAlt`` track the heart rate normally. It
+    /// seems to depend on the firmware or the model; which one is open.
     public let hrQualityFlags: UInt8
 
     /// The heart-rate byte's duplicate at frame offset 37. Identical to
@@ -311,14 +338,53 @@ public struct HistoricalRecord: Equatable, Sendable {
     }
 
     /// The optical baseline pair (frame offsets 106-107): the two u8
-    /// channels of the optical front end's DC baseline. Capture values run to 0xFF per channel
-    /// (255 = the strap's no-reading), so both bytes ship verbatim.
+    /// channels of the optical front end's DC baseline, not a u16.
+    /// Reported by app610 (issue #8). The evidence is that @107 moves while
+    /// @106 stays exactly the same, which the high byte of a u16 cannot do
+    /// that often:
+    ///
+    /// ```
+    ///                             @107 moves,     both move, in
+    ///                             @106 fixed      opposite directions
+    /// our Dec 15 night            17.0%           6.1%   (26,720 pairs)
+    /// all our records             10.0%           9.5%   (56,651 pairs)
+    /// digitalerdude's public 5.0  18.9%           5.8%   (18,599 pairs)
+    /// app610's MG                 ~10%            not reported
+    /// ```
+    ///
+    /// A pair is two records one second apart. How closely the channels
+    /// follow each other differs too (r = 0.92 on our night, 0.74 in the
+    /// public capture).
+    ///
+    /// 0/0 is a strong predictor of heart rate 0, not a wear flag: 85% of
+    /// our HR-0 records carry it (592 of 696) against 1.9% of records with
+    /// a beat. 255 is the strap's no-reading value per channel, so both
+    /// bytes ship verbatim.
     public let opticalBaseline: OpticalPair
 
     /// The optical amplitude pair (frame offsets 108-109): the two u8
-    /// channels of the optical signal's AC amplitude. Both bytes carry
-    /// the value 128 together in 4,955 records, a "no amplitude
-    /// measured" sentinel: it predicts `rrCount == 0` at a 4x lift in the captures.
+    /// channels of the optical signal's AC amplitude. The value 128 is a
+    /// "no amplitude measured" sentinel. It is always in both bytes, never
+    /// one: 17,789 records of ours, 757 in digitalerdude's public 5.0
+    /// capture, and the same on app610's MG (issue #8). It predicts
+    /// `rrCount == 0` at a 4.8x lift on our Dec 15 night, 3.2x over all our
+    /// records and 4.1x in the public capture.
+    ///
+    /// It follows movement. By how far ``gravity`` moved since the second
+    /// before, the share of records carrying it:
+    ///
+    /// ```
+    /// change in g    ours    ours, asleep    public capture
+    /// under 0.01     11%     1.2%            1.6%
+    /// 0.01...0.03    52%     28%             10%
+    /// 0.03...0.1     73%     46%             56%
+    /// 0.1...0.3      85%     64%             71%
+    /// over 0.3       93%     90%             84%
+    /// ```
+    ///
+    /// So the overall rate mostly says how much the wearer moved: 11.8% of
+    /// our Dec 15 night, 31% of all our records, 4% of the public capture
+    /// (a night), ~40% on app610's MG.
     public let opticalAmplitude: OpticalPair
 
     /// Two u8 optical channels that travel together (baseline or
@@ -346,11 +412,12 @@ public struct HistoricalRecord: Equatable, Sendable {
     // MARK: - The rest, raw
 
     /// Every byte of this record with no attested meaning, in frame
-    /// order: the head flags (@19..21), the cardiac/status block
-    /// (@33..40), the three status words (@75..80), the SpO2 byte
-    /// (@82), the step counter and unknown words (@57..62), and the whole tail
-    /// (@83..119: zero padding, the constant 0x01 marker at @104, the
-    /// optical pairs, the trailing float).
+    /// order: the head byte (@21, constant 0 in every captured record),
+    /// the cardiac/status block (@33..40), the three status words
+    /// (@75..80), the SpO2 byte (@82), the step counter and unknown
+    /// words (@57..62), and the whole tail (@83..119: zero padding, the
+    /// constant 0x01 marker at @104, the optical pairs, the trailing
+    /// float).
     ///
     /// Exposed raw so an integrator can inspect (or decode ahead of
     /// gosling) without reaching into ``Frame/raw``. What fills it in is
@@ -369,6 +436,7 @@ public struct HistoricalRecord: Equatable, Sendable {
         self.unixTime = Frame.le32(bytes, 15)
 
         guard bytes.count >= 124 else { return nil }
+        self.subsecond = Frame.le16(bytes, 19)
         self.heartRate = bytes[22] == 0 ? nil : bytes[22]
         let count = Int(bytes[23])
         self.rrIntervalCount = bytes[23]
@@ -408,7 +476,7 @@ public struct HistoricalRecord: Equatable, Sendable {
         // Frame order, contiguous runs only. Everything the named fields
         // above do not cover.
         var tail: [UInt8] = []
-        tail += Array(bytes[19..<22])     // head flags
+        tail += Array(bytes[21..<22])     // head byte (constant 0 in captures)
         tail += Array(bytes[33..<41])     // cardiac + status block
         tail += Array(bytes[57..<63])     // step counter 57, unknown word 59, @61
         tail += Array(bytes[75..<83])     // status words + SpO2 candidate

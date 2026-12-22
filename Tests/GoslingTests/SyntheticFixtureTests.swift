@@ -19,6 +19,7 @@ final class SyntheticFixtureTests: XCTestCase {
             return XCTFail("first event must decode as a historical record")
         }
         XCTAssertEqual(night.heartRate, 58)
+        XCTAssertEqual(night.subsecond, 0, "the generator leaves the sub-second stamp 0")
         XCTAssertEqual(night.heartRateAlt, 58, "the @37 duplicate must carry the same beat")
         XCTAssertEqual(night.rrIntervals, [1027, 1008])
         XCTAssertEqual(night.temperatureAuxiliary1, 33.2, accuracy: 0.01)
@@ -150,7 +151,7 @@ final class SyntheticFixtureTests: XCTestCase {
         XCTAssertEqual(record.subCommand, 0x83)
         XCTAssertEqual(record.sequence, 4_006_905)
         XCTAssertEqual(record.unixTime, 1_797_300_084)
-        XCTAssertEqual(record.headWordC, 21_626)
+        XCTAssertEqual(record.subsecond, 21_626)
         XCTAssertEqual(record.sampleCount, 0)
         XCTAssertEqual(record.samples.count, 500)
         XCTAssertTrue(record.samples.allSatisfy { $0 == 0 })

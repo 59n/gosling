@@ -196,9 +196,17 @@ Byte 9 is the **record revision**. Gosling decodes these:
 | `0x11` (17) | filtered ECG (MG) | 240 | `PublishedRecord` |
 | `0x10` (16) | raw ECG (MG) | 1584 | `RawEcgRecord` |
 
-Any other revision is handed to the app raw (`HistorySync.Event.unparsedRecord`), never dropped. Other
-clients report revisions 20 (raw optical) and 21 (motion sensors) in history; none appear in our
-captures. In our 26,905 captured stored records only 18, 26 and 22 occur.
+Any other revision is handed to the app raw (`HistorySync.Event.unparsedRecord`), never dropped. Our own
+history has also carried revisions 20 (raw optical) and 21 (motion sensors, the same layout as the live
+raw stream), 1,385 of each, one per second, from times when raw data was being stored.
+
+**Revision 20, raw optical.** Layout reported by app610 (issue #8), checked on our 1,385 records: 2,140 bytes,
+made of a 26-byte header, five 422-byte blocks (a 21-byte head, slot A 50 × i32, slot B 50 × i32, one zero
+byte) and the CRC. Header byte 23 is the sample rate, 25 in all of ours. Blocks 0, 3 and 4 hold 25 samples
+per slot, blocks 1 and 2 are empty, and block 3 has zero LED drive (a dark reference). None of ours
+were recorded asleep. app610 saw blocks 1 and 2 fill for ~30 records every 20 minutes during one night's sleep, in
+step with the SpO2 bursts, so they may be the SpO2 red/IR pair; we can't check that yet. Gosling has no
+decoder for it. The full layout, and how app610 switches it on, are in UNKNOWNS.md.
 
 ### Revision 18: the per-second summary
 
@@ -337,3 +345,10 @@ reports them 2.3% short on this strap.
 Nothing that can erase, reflash, reboot or otherwise permanently change a strap: no firmware update, no
 flash erase or trim beyond the history ack, no ship mode, no reboot, no factory reset. None of those
 commands is reachable from the public API; `PublicSurfaceTests` fails if one appears.
+
+The **config verbs** stay out of the API for the same reason. `SET_FF_VALUE` `0x78` carries `01`, a flag name
+in ASCII NUL-padded to 32 bytes, an ASCII-digit value and 7 zeros; `GET_FF_VALUE` `0x80` reads a flag back.
+Reported by app610 (issue #8) and confirmed in one research session of ours, where every write read back as
+sent. `SET_DEVICE_CONFIG` `0x77` (`01`, a key padded to 32 bytes, one value byte) is app610's report only.
+The values persist on the strap, and an ACK does not prove what was stored, so a client that writes one has
+to read it back. Gosling never writes them.
