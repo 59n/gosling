@@ -183,7 +183,7 @@ extension Strap: CBCentralManagerDelegate {
     /// A failed attempt is a drop like any other: ``onDisconnect`` fires with
     /// the error and, when ``autoReconnect`` is on and nothing else is
     /// already scheduling a reconnect, the retry goes out after the measured
-    /// cooldown (``ReconnectPolicy/retriesFailedConnect``). Only when no
+    /// cooldown (`ReconnectPolicy/retriesFailedConnect`). Only when no
     /// retry is due does the phase become ``ConnectionPhase/failed(_:)``.
     nonisolated public func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
@@ -234,7 +234,7 @@ extension Strap: CBCentralManagerDelegate {
     /// that was up at least the measured cooldown reconnects immediately
     /// with a pending connect (no timeout, survives app suspension); a
     /// short-lived link (or one that never came up) waits the cooldown
-    /// first. See ``ReconnectPolicy``.
+    /// first. See `ReconnectPolicy`.
     ///
     /// The target is the connected peripheral when there is one, else the
     /// wanted one: a connect that FAILED never set ``peripheral``, so a

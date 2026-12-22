@@ -19,8 +19,8 @@ import Foundation
 /// ``RawEcgRecord``. Markers 0x14 (raw optical, 2,140 bytes, issue #8)
 /// and 0x15 (motion sensors, the live raw stream's layout) are not
 /// decoded here; those frames arrive as
-/// ``HistorySync/Event/unparsedRecord(_:)``. UNKNOWNS.md has the layout
-/// of the first.
+/// ``HistorySync/Event/unparsedRecord(_:)``, and ``OpticalRecord``
+/// decodes the first.
 /// (The marker byte is the record family number other clients write as
 /// R16/R17/R18/R20/R21/R22: 0x10, 0x11, 0x12, 0x14, 0x15, 0x16.)
 ///

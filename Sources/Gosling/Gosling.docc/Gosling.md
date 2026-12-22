@@ -87,6 +87,7 @@ See <doc:BuildingWithoutAStrap>.
 - ``RealtimeRawSample``
 - ``LiveStepsSample``
 - ``RawEcgRecord``
+- ``OpticalRecord``
 - ``HeartRateMeasurement``
 - ``BatteryLevel``
 - ``PublishedRecord``

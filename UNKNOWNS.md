@@ -16,7 +16,7 @@ on our own captures.
   statistics. *Remaining:* the per-burst u16
   pair at @19-20 (constant within a burst, different between bursts) and
   the four raw bytes @75/@79/@81/@82.
-- **The rev-21 raw record's accelerometer.** Settled for the accelerometer:
+- **The rev-21 raw record.** Settled, kept here for the evidence:
   on this strap `armRawStream()` delivers revision-21 records (not the
   revision-17 layout other clients describe), 1232 bytes: a 20-byte header,
   three i16-LE accelerometer arrays of 100 samples at record offsets 20,
@@ -35,8 +35,19 @@ on our own captures.
   the bytes that read 517. The two counts are independent. The gyroscope's
   was 100 in 211 of our 216 live records, 99 in 4 and 0 in 1; in our 1,385
   stored ones, 100 in 1,380, 99 in 2 and 0 in 3. When it is 0 the gyroscope
-  arrays are all zero. *Remaining:* the gyroscope's axis order and unit.
-  *Settled by:* a capture with a known rotation.
+  arrays are all zero.
+  The gyroscope arrays are x, y, z too, same axes as the accelerometer,
+  positive counts turning counterclockwise about the axis (right-hand
+  rule), 2000 / 32768 °/s per count (±2000 °/s). Checked against gravity:
+  between two still moments, integrating the gyroscope has to turn the
+  first gravity reading into the second. Over 35 turns of 8° to 118° in
+  one capture (2026-12-14) the median error is 1.7°, and over 5 turns in
+  another (2026-12-15) 2.2°. The best-fitting scale is 0.060 °/s per count
+  in both, against 0.061 for ±2000 °/s; ±1000 and ±4000 miss by 10° or
+  more. In the larger capture the next best axis order or sign misses by
+  7.2°. app610 found the same axes and signs on another strap (issue #8,
+  322 records). A small offset at rest (12 counts on x here) should be removed
+  before integrating for long.
 - **When the raw stream flows.** Of the arm writes, write 106 is the
   one the stream depends on (ten bisection runs: every run carrying it
   streamed, every run without it was silent). The stream also needs the
@@ -72,12 +83,14 @@ on our own captures.
   resets to 0), and the trailing float (@113..116: on an
   overnight wear it runs -5.29..-1.89 and climbs with HR, corr 0.62, about
   0.02 per BPM; weaker with motion, corr 0.33; not a temperature).
-  Also open: bits 4 and 7 of the flags byte @36. Bit 7 is set in ~96% of
-  digitalerdude's public 5.0 capture and never on our strap or app610's MG
-  (both 50.44.1.0); bit 4 is set in ~2% of app610's records and never in
-  ours or the public capture (issue #8). Neither is a heart-rate or R-R
-  validity flag. *Settled by:* captures that set them, with a known model
-  and firmware.
+  Also open: bits 4 and 7 of the flags byte @36. Neither is a heart-rate
+  or R-R validity flag. Bit 7 is set in ~96% of digitalerdude's public 5.0
+  capture and never on our strap or app610's MG (both 50.44.1.0). Bit 4 is
+  set in ~2% of app610's records and never in ours or the public capture.
+  There it comes in unbroken runs of 11 to 541 seconds, always together
+  with bits 3 and 5, while @108/@109 read low; app610's guess is a weak
+  optical signal still settling. *Settled by:* captures that set them, with
+  a known model and firmware.
 - **The SpO2 status codes.** `HistoricalRecord.sleepSpO2` is settled:
   bursts of exactly 30 records every 20 minutes, the first 19.6 minutes
   after the sleep state turns asleep, never while awake (two straps,
@@ -97,10 +110,13 @@ on our own captures.
   come from issue #8 (grade, state bits, electrode contact, verdict,
   classifier state, progress, unreadable reasons, average and live HR). We
   can't confirm them: the whole block is 0 in all 2,369 raw-ECG records we
-  hold, so the classifier never ran. The R16 tail is a count (0, 10 or 11),
-  then 11 I and 11 Q halfwords holding that many entries, little-endian
-  (neighbouring entries differ by 5 on average that way, by 1,975 the other
-  way). *Remaining:* what the I and Q stream measures.
+  hold, so the classifier never ran. On app610's MG readings do finish,
+  with steady contact on both electrodes: progress reaches 100 or the state
+  reaches 2 in under a minute, with a verdict set. Others timed out. The R16
+  tail is a count (0, 10 or 11), then 11 I and 11 Q halfwords holding that
+  many entries, little-endian (neighbouring entries differ by 5 on average
+  that way, by 1,975 the other way). *Remaining:* what the I and Q stream
+  measures, and the status bytes of a reading that finishes.
   *Settled by:* a capture with good contact.
 - **The R20 optical record (marker 0x14).** Layout reported by app610
   (issue #8) and checked on 1,385 records of ours: 2,140 bytes, a 26-byte
@@ -122,17 +138,45 @@ on our own captures.
   with @10 = 0x81, block 0's drive B is always twice A, block 3's drive is
   zero, and the ranges and offsets take only the values above. app610 also
   sees 50 per second with @10 = 0x01.
-  *Remaining:* which wavelength each block is. In one night on one strap
-  app610 saw blocks 1 and 2 fill for ~30 records every 20 minutes during
-  sleep, in step with the @82 SpO2 bursts, so they may be the SpO2 red/IR
-  pair. None of ours were recorded asleep and those blocks are empty; we don't
-  know what had switched them on: nothing in that capture did.
-  app610 gets them by writing 107 (ENABLE_OPTICAL_DATA) `01 01`, then 81
-  (START_RAW_DATA) `02`, a u32 LE timeout in ms and `00 00 00`; the records
-  then arrive with the normal history sync. To stop: 82 `01`, then 107
+
+  What each block carries, from app610's MG:
+
+  | Block | Strap channel | Light | Fills by itself |
+  |---|---|---|---|
+  | 0 | 1 | green | always |
+  | 1 | 2 | red | only in ~30 s bursts during sleep |
+  | 2 | 4 | infrared | only in ~30 s bursts during sleep |
+  | 3 | 3 | none (dark reference) | always |
+  | 4 | 6 | low drive, not identified | always |
+
+  Slots A and B are the same light on two detectors. app610 matched blocks
+  to channels by reading the strap's channel settings. Our 1,385 records
+  agree in every one: LED select, detectors and range are what app610 lists
+  for that channel. Drive looks like the setting divided by 10, but moves by
+  itself (red is 12750 in 1,381 records and 5300 in 4, the same two values
+  app610 saw).
+  The names red and infrared are app610's reading of the data, not
+  something the strap says. Over one night's 8 bursts their slot B
+  red/infrared ratio moved opposite to the SpO2 byte @82 (r = -0.96).
+
+  Red and infrared can also be switched on while awake (app610, one strap,
+  one person, about 10 s per channel, one at a time). Both showed a pulse
+  that follows green (correlation 0.95 to 0.96 for red, 0.73 and 0.97 for
+  infrared), and heart rate kept arriving. Command 61 writes a channel
+  setting and 62 reads it: three u32 LE, channel, setting, value. Setting 13
+  is the channel's on/off switch. That format and setting 13 come from the
+  public NOOP protocol docs. Before it, app610 starts live R20 with 107
+  (ENABLE_OPTICAL_DATA) `01 01`, 81 (START_RAW_DATA) `02`, a u32 LE timeout
+  in ms and `00 00 00`, then 108 `01 01`. To stop: 82 `01`, then 107
   `01 00`. It uses a lot of the strap's storage and more battery. We have
-  not tried this and Gosling does not send it.
-  *Settled by:* R20 records from a night's sleep.
+  not tried any of it and Gosling sends none of it: 62 returns the stored
+  setting rather than what is running, the strap changes drive by itself,
+  and nobody has checked whether setting 13 survives a disconnect.
+  None of our records were taken asleep, and what had switched ours on is
+  unknown: nothing in that capture did.
+  *Remaining:* red and infrared at the same time, whether their ratio gives
+  SpO2, what block 4 is, and whether a night's SpO2 bursts are normal after
+  switching a channel by hand.
 
 ## The event codes
 
@@ -160,9 +204,11 @@ on our own captures.
   setting `whoop_live_hr_in_adv_ind_pkt` makes the strap advertise standard
   HR. Values persist on the strap and an ACK does not prove what was
   stored, so read back after every write. Gosling wraps none of them.
-  *Remaining:* what the values mean. app610 reports `enable_r22_packets` =
-  '2' opens revision 22; our strap sent none at '2' (6,797 records) and one
-  a second at '1'. app610 confirmed '0' = off for device settings only.
+  For `enable_r22_packets`, '1' permits revision 22 and '2' does not: our
+  strap sent none at '2' (6,797 records) and one a second at '1', and the
+  NOOP protocol docs say the same, although the official client writes '2'.
+  *Remaining:* what the other values mean. app610 confirmed '0' = off for
+  device settings only.
 - **Locked straps.** A LOCKED strap answers the hello and refuses history
   and live streams. What else it accepts has not been tested.
 - **WHOOP 4.0.** Out of scope on purpose: a different protocol, covered by other

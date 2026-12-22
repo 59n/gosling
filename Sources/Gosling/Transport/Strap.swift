@@ -193,7 +193,7 @@ import Foundation
         /// peripheral left to retry with. The associated value is the
         /// error's description. While ``autoReconnect`` is true a failed
         /// attempt schedules a retry after the measured cooldown instead
-        /// (see ``ReconnectPolicy/retriesFailedConnect``); this phase is
+        /// (see `ReconnectPolicy/retriesFailedConnect`); this phase is
         /// only reached when that retry is not due.
         case failed(String)
     }
@@ -272,7 +272,7 @@ import Foundation
     var wantedPeripheral: CBPeripheral?
     /// When this link came up, nil between links. The drop handler measures
     /// the link's lifetime from it to decide the reconnect policy
-    /// (``ReconnectPolicy``): a link that was up at least the cooldown
+    /// (`ReconnectPolicy`): a link that was up at least the cooldown
     /// reconnects at once, a short-lived one waits.
     var linkUpAt: Date?
     /// True while the current link came back from an iOS state restoration

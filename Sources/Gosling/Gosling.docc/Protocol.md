@@ -195,6 +195,7 @@ Byte 9 is the **record revision**. Gosling decodes these:
 | `0x16` (22) | revision-22 sensor record | 188 | `PublishedRecord` |
 | `0x11` (17) | filtered ECG (MG) | 240 | `PublishedRecord` |
 | `0x10` (16) | raw ECG (MG) | 1584 | `RawEcgRecord` |
+| `0x14` (20) | raw optical | 2140 | `OpticalRecord`, from an unparsed record |
 
 Any other revision is handed to the app raw (`HistorySync.Event.unparsedRecord`), never dropped. Our own
 history has also carried revisions 20 (raw optical) and 21 (motion sensors, the same layout as the live
@@ -203,10 +204,11 @@ raw stream), 1,385 of each, one per second, from times when raw data was being s
 **Revision 20, raw optical.** Layout reported by app610 (issue #8), checked on our 1,385 records: 2,140 bytes,
 made of a 26-byte header, five 422-byte blocks (a 21-byte head, slot A 50 × i32, slot B 50 × i32, one zero
 byte) and the CRC. Header byte 23 is the sample rate, 25 in all of ours. Blocks 0, 3 and 4 hold 25 samples
-per slot, blocks 1 and 2 are empty, and block 3 has zero LED drive (a dark reference). None of ours
-were recorded asleep. app610 saw blocks 1 and 2 fill for ~30 records every 20 minutes during one night's sleep, in
-step with the SpO2 bursts, so they may be the SpO2 red/IR pair; we can't check that yet. Gosling has no
-decoder for it. The full layout, and how app610 switches it on, are in UNKNOWNS.md.
+per slot, blocks 1 and 2 are empty, and block 3 has zero LED drive. By app610's account block 0 is green,
+block 1 red, block 2 infrared, block 3 a dark reference and block 4 unidentified; red and infrared fill by
+themselves only in ~30 s bursts during sleep, in step with the SpO2 bursts. The channel settings in our
+records match that map, but none of ours were recorded asleep, so the colours rest on app610's strap. The
+full layout and evidence are in UNKNOWNS.md.
 
 ### Revision 18: the per-second summary
 
@@ -309,10 +311,11 @@ revision 21: 1244-byte frames holding one second of motion at 100 Hz:
 | 14–19 | block A header: capacity 100 (u16), sample count (u16), sensor id `3` (accelerometer), flags `0` |
 | 20–619 | accelerometer x, y, z: 3 × 100 i16, 4096 counts per g |
 | 620–625 | block B header: capacity 100, sample count, sensor id `5` (gyroscope), flags `2` |
-| 632–1231 | gyroscope x, y, z: 3 × 100 i16 |
+| 632–1231 | gyroscope x, y, z: 3 × 100 i16, 2000/32768 °/s per count, same axes as the accelerometer |
 
 The sensor ids (3 and 5) and flags (0 and 2) are the same in all 216 captured records. The gyroscope's
-scale (other clients use ±2000 °/s, 2000/32768 per count) is not yet checked against a known rotation.
+axes and scale are checked against gravity on two captures: turning the first still reading by the integrated
+gyroscope lands within about 2° of the next one (details in UNKNOWNS.md).
 Some MG captures from other people carry a different revision (17, an ECG record); Gosling exposes the
 revision and decodes only what has been verified for it.
 
