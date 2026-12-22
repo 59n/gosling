@@ -104,6 +104,42 @@ final class ReconnectPolicyTests: XCTestCase {
                        .connectAfter(LinkEtiquette.reconnectCooldown))
     }
 
+    // MARK: ReconnectPolicy.connectStalled (the stuck-connect watchdog)
+
+    /// The stall cut: an attempt pending at or past the timeout is stuck.
+    /// The field case (21 Dec 2026): one attempt sat 2 h 20 min pending in a
+    /// broken handshake before CoreBluetooth errored it.
+    func testStalledConnectAtOrPastTheTimeout() {
+        XCTAssertTrue(ReconnectPolicy.connectStalled(pendingFor: 600, timeout: 600),
+                      "exactly the timeout counts as stuck")
+        XCTAssertTrue(ReconnectPolicy.connectStalled(pendingFor: 8400, timeout: 600))
+    }
+
+    /// A pending attempt under the timeout is the overnight feature, not a
+    /// fault: iOS holds it and it completes when the strap is back.
+    func testPendingConnectUnderTheTimeoutIsNotStalled() {
+        XCTAssertFalse(ReconnectPolicy.connectStalled(pendingFor: 599.9, timeout: 600))
+        XCTAssertFalse(ReconnectPolicy.connectStalled(pendingFor: 5, timeout: 600))
+    }
+
+    /// A host that disables the watchdog (`0`) never stalls: the overnight
+    /// pending connect is then held forever, as before the watchdog.
+    func testZeroTimeoutDisablesTheStallCut() {
+        XCTAssertFalse(ReconnectPolicy.connectStalled(pendingFor: 100_000, timeout: 0))
+    }
+
+    // MARK: ReconnectPolicy.isOurWatchdogCancel
+
+    /// Only a cancel still in flight, with no link up, is ours. A link that
+    /// came up means the attempt answered before the cancel landed: the
+    /// callback is a real drop and must go through the normal path.
+    func testWatchdogCancelRecognisedOnlyWhileInFlightAndLinkDown() {
+        XCTAssertTrue(ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: true, linkUp: false))
+        XCTAssertFalse(ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: true, linkUp: true))
+        XCTAssertFalse(ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: false, linkUp: false))
+        XCTAssertFalse(ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: false, linkUp: true))
+    }
+
     // MARK: NotifyPlan
 
     /// A fresh link subscribes with a single write, whether or not the

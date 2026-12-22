@@ -11,7 +11,7 @@ A Swift package (library product `Gosling`, iOS 16+ / macOS 13+) that speaks
 the WHOOP 5.0 / MG strap's Bluetooth protocol: scanning, the hello
 handshake, live heart rate, the raw waveform stream, the historical
 offload and buzz/alarm. Every constant carries the measurement behind it.
-v0.3.4.
+v0.3.5.
 
 ## Read order
 

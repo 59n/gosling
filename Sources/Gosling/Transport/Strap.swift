@@ -299,6 +299,29 @@ import Foundation
     /// splice into each other.
     var fragmentBuffers: [CBUUID: FrameAccumulator] = [:]
 
+    /// When the current connect attempt was issued, nil when nothing is
+    /// pending. The stuck-connect watchdog measures from it
+    /// (``ReconnectPolicy/connectStalled``); set by ``markConnectIssued`` on
+    /// every path that issues a connect, cleared whenever the attempt ends
+    /// (answered, failed, dropped or cancelled).
+    var connectIssuedAt: Date?
+    /// The watchdog's one-shot timer, armed by ``markConnectIssued``.
+    var connectWatchdog: Timer?
+    /// Set while a watchdog cancel is in flight, so the `didFailToConnect`
+    /// or `didDisconnectPeripheral` CoreBluetooth fires for OUR cancel is
+    /// recognised (``ReconnectPolicy/isOurWatchdogCancel``) and answered
+    /// with a re-issued connect, not logged or scheduled as a strap
+    /// failure (``Strap+CoreBluetooth``). One use: the callback that
+    /// consumes it clears it, and `markConnectIssued` clears it on every
+    /// new attempt, so a flag left set by a cancel that never answered
+    /// cannot swallow a later genuine failure.
+    var watchdogCancelInFlight = false
+    /// How long a connect attempt may sit pending before the watchdog
+    /// cancels it and re-issues a fresh pending connect at once. `0`
+    /// disables the watchdog.
+    /// Default ``LinkEtiquette/connectStallTimeout``.
+    public var connectStallTimeout: TimeInterval = LinkEtiquette.connectStallTimeout
+
     /// Connects to a strap found by ``StrapBrowser``.
     ///
     /// - Parameter identifier: the ``StrapDevice/identifier`` from the scan.
@@ -365,6 +388,7 @@ import Foundation
     /// one; the caller asked to be done.
     public func disconnect() {
         manuallyDisconnected = true
+        clearConnectWatchdog()
         if let peripheral {
             manager?.cancelPeripheralConnection(peripheral)
         }

@@ -21,6 +21,24 @@ public enum LinkEtiquette {
     /// `ReconnectPolicy`).
     public static let reconnectCooldown: TimeInterval = 30
 
+    /// How long a connect attempt may sit pending before Gosling cancels it
+    /// and re-issues a fresh pending connect at once.
+    ///
+    /// A pending connect has no timeout on iOS, and that is a feature: it
+    /// survives app suspension and completes the moment the strap is back,
+    /// which is what an overnight background link needs. But an attempt can
+    /// also sit in a broken handshake and never answer: measured on a field
+    /// phone (21 Dec 2026), one attempt stayed pending 2 h 20 min before
+    /// CoreBluetooth errored it, and the strap banked five hours of records
+    /// in the meantime. Ten minutes is far longer than any healthy connect
+    /// (seconds) and cancels only an attempt that has answered nothing at
+    /// all; the re-issue keeps a pending connect in place (a cooldown wait
+    /// would leave nothing to wake a suspended app), so the overnight
+    /// feature survives. The cooldown still paces real drops and genuine
+    /// failed connects. ``Strap/connectStallTimeout`` overrides it; `0`
+    /// disables the watchdog.
+    public static let connectStallTimeout: TimeInterval = 600
+
     /// How many console commands to pack into one BLE write.
     ///
     /// Measured: the strap answers every line of a batch of 8 commands.

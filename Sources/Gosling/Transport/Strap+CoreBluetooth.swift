@@ -115,7 +115,9 @@ extension Strap: CBCentralManagerDelegate {
                     restored: [RestoredStrap(identifier: wanted, isConnected: adopted.state == .connected)],
                     target: wanted) {
                 case .adoptConnected: reattachRestored(adopted)
-                case .adoptReconnect: central.connect(adopted)
+                case .adoptReconnect:
+                    central.connect(adopted)
+                    markConnectIssued()
                 case .ignore: break
                 }
                 return
@@ -128,6 +130,7 @@ extension Strap: CBCentralManagerDelegate {
                 wantedPeripheral = cached
                 cached.delegate = self
                 central.connect(cached)
+                markConnectIssued()
             } else {
                 central.scanForPeripherals(withServices: [Channel.service],
                                            options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
@@ -151,6 +154,7 @@ extension Strap: CBCentralManagerDelegate {
             wantedPeripheral = peripheral
             peripheral.delegate = self
             central.connect(peripheral)
+            markConnectIssued()
         }
     }
 
@@ -158,9 +162,11 @@ extension Strap: CBCentralManagerDelegate {
     ///
     /// Gosling resets the per-link state (device info, battery, bond) and
     /// discovers every service, so the standard heart rate and battery
-    /// services are found next to the strap's own.
+    /// services are found next to the strap's own. The link answering also
+    /// clears any watchdog cancel still in flight (`clearConnectWatchdog`).
     nonisolated public func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
         MainActor.assumeIsolated {
+            clearConnectWatchdog()
             peripheral = p
             connectedIdentifier = p.identifier.uuidString
             linkUpAt = Date()
@@ -187,6 +193,21 @@ extension Strap: CBCentralManagerDelegate {
     /// retry is due does the phase become ``ConnectionPhase/failed(_:)``.
     nonisolated public func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
+            // The stuck-connect watchdog cancels its own pending attempt, and
+            // CoreBluetooth answers that cancel with a failed-connect callback.
+            // It is our cancel, not a strap failure: the watchdog already
+            // re-issued a pending connect, so consume the flag once and
+            // re-issue again (the first connect may have raced the cancel)
+            // instead of logging a drop that never happened. Guarded on no
+            // link having come up, so a genuine failure after a link came
+            // up still goes through the normal retry path below.
+            if ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: watchdogCancelInFlight,
+                                                    linkUp: linkUpAt != nil) {
+                watchdogCancelInFlight = false
+                reissueConnectAfterWatchdogCancel()
+                return
+            }
+            clearConnectWatchdog()
             let message = error?.localizedDescription ?? "connect failed"
             onDisconnect?(error)
             guard ReconnectPolicy.retriesFailedConnect(
@@ -212,6 +233,17 @@ extension Strap: CBCentralManagerDelegate {
     /// ``LinkEtiquette/reconnectCooldown``, otherwise after that cooldown.
     nonisolated public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
+            // The watchdog's cancel can also answer as a disconnect. As with
+            // `didFailToConnect`, consume the flag once and re-issue instead
+            // of reporting a drop that never happened; a link that came up
+            // falls through to the normal drop handling below.
+            if ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: watchdogCancelInFlight,
+                                                    linkUp: linkUpAt != nil) {
+                watchdogCancelInFlight = false
+                reissueConnectAfterWatchdogCancel()
+                return
+            }
+            clearConnectWatchdog()
             writeChar = nil
             commandWrites.reset()
             helloSent = false
@@ -259,6 +291,7 @@ extension Strap: CBCentralManagerDelegate {
             clockedThisLink = false
             setPhase(.connecting)
             manager.connect(target)
+            markConnectIssued()
             if let lifetime = linkLifetime {
                 onLog?("link dropped after \(Int(lifetime))s up: connect left pending, it completes when the strap is back")
             }
@@ -278,9 +311,102 @@ extension Strap: CBCentralManagerDelegate {
                     self.clockedThisLink = false
                     self.setPhase(.connecting)
                     manager.connect(target)
+                    self.markConnectIssued()
                 }
             }
         }
+    }
+}
+
+// MARK: - Stuck-connect watchdog
+
+extension Strap {
+    /// Marks a connect attempt issued and (re)arms the stuck-connect
+    /// watchdog. Every path that calls CoreBluetooth's `connect` goes
+    /// through here (the delegate callbacks and ``scheduleReconnect``
+    /// above); the watchdog fires only while the phase is still
+    /// connecting, cancels the pending attempt and re-issues a fresh
+    /// pending connect at once (see ``connectWatchdogFired``). A pending
+    /// connect has no timeout on iOS — that is what an overnight background
+    /// link needs — but an attempt stuck in a broken handshake held a field
+    /// phone link dead for 2 h 20 min (measured 21 Dec 2026) while the
+    /// strap banked five hours of records. Note this clears
+    /// `watchdogCancelInFlight`: a re-issue sets the flag only after this
+    /// call returns.
+    @MainActor func markConnectIssued() {
+        connectIssuedAt = Date()
+        watchdogCancelInFlight = false
+        connectWatchdog?.invalidate()
+        connectWatchdog = nil
+        let timeout = connectStallTimeout
+        guard timeout > 0 else { return }
+        connectWatchdog = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.connectWatchdogFired() }
+        }
+    }
+
+    /// Ends the watchdog: the attempt answered, failed, dropped or was
+    /// cancelled by the caller. Safe to call at any time.
+    @MainActor func clearConnectWatchdog() {
+        connectIssuedAt = nil
+        connectWatchdog?.invalidate()
+        connectWatchdog = nil
+        watchdogCancelInFlight = false
+    }
+
+    /// The watchdog fired: a connect attempt has been pending
+    /// ``connectStallTimeout`` with no answer. Cancel it and, in the same
+    /// turn, issue a fresh pending connect — never a cooldown wait, which
+    /// would leave nothing pending for iOS to wake the app on if it
+    /// suspended in the interval. With no manager or target there is
+    /// nothing to cancel or re-issue, so the handover keeps the old
+    /// `scheduleReconnect` result.
+    @MainActor private func connectWatchdogFired() {
+        connectWatchdog = nil
+        guard let issuedAt = connectIssuedAt,
+              ReconnectPolicy.connectStalled(pendingFor: Date().timeIntervalSince(issuedAt),
+                                             timeout: connectStallTimeout)
+        else { return }
+        connectIssuedAt = nil
+        onLog?("connect pending \(Int(Date().timeIntervalSince(issuedAt)))s with no answer — cancelling the attempt and re-issuing it at once")
+        guard let target = peripheral ?? wantedPeripheral, let manager else {
+            scheduleReconnect()
+            return
+        }
+        watchdogCancelInFlight = true
+        manager.cancelPeripheralConnection(target)
+        reissueConnectAfterWatchdogCancel()
+        // One use: set here and never by the re-issue itself, so only the first
+        // answer after a cancel skips the cooldown. Set by the re-issue, every
+        // genuine failure after it would reconnect at once, without end.
+        watchdogCancelInFlight = phase == .connecting
+    }
+
+    /// Re-issue the connect after a watchdog cancel, resetting the
+    /// per-session state exactly as the `.connectNow` arm of
+    /// ``scheduleReconnect`` does, and re-arming the watchdog. Leaves the
+    /// cancel flag cleared (``markConnectIssued`` clears it);
+    /// ``connectWatchdogFired`` sets it after this returns. The cooldown guards for
+    /// real drops and genuine failed connects are untouched: those still
+    /// go through ``scheduleReconnect``.
+    @MainActor private func reissueConnectAfterWatchdogCancel() {
+        guard let target = peripheral ?? wantedPeripheral, let manager else {
+            watchdogCancelInFlight = false
+            setPhase(.failed("link dropped with no peripheral to reconnect"))
+            return
+        }
+        guard autoReconnect, !manuallyDisconnected, !reconnectScheduled else {
+            watchdogCancelInFlight = false
+            setPhase(.disconnected)
+            return
+        }
+        reconnectScheduled = false
+        helloSent = false
+        commandWrites.reset()
+        clockedThisLink = false
+        setPhase(.connecting)
+        manager.connect(target)
+        markConnectIssued()
     }
 }
 

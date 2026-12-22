@@ -51,6 +51,29 @@ enum ReconnectPolicy {
                                      hasTarget: Bool) -> Bool {
         autoReconnect && !manuallyDisconnected && !reconnectScheduled && hasTarget
     }
+
+    /// Whether a pending connect attempt has sat long enough to count as
+    /// stuck: ``elapsed`` seconds pending against a
+    /// ``LinkEtiquette/connectStallTimeout`` that is not disabled.
+    ///
+    /// The stall watchdog arms itself with the timeout and re-checks here
+    /// when it fires, so a host that lowered the timeout mid-attempt still
+    /// gets the shorter cut. Pure, so the cut is testable without a strap.
+    static func connectStalled(pendingFor elapsed: TimeInterval, timeout: TimeInterval) -> Bool {
+        timeout > 0 && elapsed >= timeout
+    }
+
+    /// Whether a `didFailToConnect` / `didDisconnectPeripheral` callback is the answer to the
+    /// watchdog's own cancel of a stuck attempt, rather than a genuine failure or drop.
+    ///
+    /// True only while the cancel is in flight AND no link came up. A link that came up
+    /// (`linkUpAt != nil`) means the attempt answered before the cancel landed, so the callback
+    /// is a real drop and must go through the normal path. Pure, so the callback handling is
+    /// testable without CoreBluetooth; the caller consumes the flag (one use) and re-issues
+    /// the connect instead of calling `onDisconnect`.
+    static func isOurWatchdogCancel(cancelInFlight: Bool, linkUp: Bool) -> Bool {
+        cancelInFlight && !linkUp
+    }
 }
 
 /// The notify writes for one characteristic on a subscription pass.
