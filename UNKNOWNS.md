@@ -172,11 +172,13 @@ on our own captures.
   not tried any of it and Gosling sends none of it: 62 returns the stored
   setting rather than what is running, the strap changes drive by itself,
   and nobody has checked whether setting 13 survives a disconnect.
+  **Warning:** app610 has since reported a side effect after a test like
+  this: the strap stayed in an odd state until it was restarted (details to
+  follow on issue #8). Until that is understood, treat command 61 as unsafe.
   None of our records were taken asleep, and what had switched ours on is
   unknown: nothing in that capture did.
   *Remaining:* red and infrared at the same time, whether their ratio gives
-  SpO2, what block 4 is, and whether a night's SpO2 bursts are normal after
-  switching a channel by hand.
+  SpO2, what block 4 is, and what the reported side effect is.
 
 ## The event codes
 

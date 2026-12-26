@@ -327,8 +327,8 @@ extension Strap {
     /// above); the watchdog fires only while the phase is still
     /// connecting, cancels the pending attempt and re-issues a fresh
     /// pending connect at once (see ``connectWatchdogFired``). A pending
-    /// connect has no timeout on iOS — that is what an overnight background
-    /// link needs — but an attempt stuck in a broken handshake held a field
+    /// connect has no timeout on iOS (that is what an overnight background
+    /// link needs), but an attempt stuck in a broken handshake held a field
     /// phone link dead for 2 h 20 min (measured 21 Dec 2026) while the
     /// strap banked five hours of records. Note this clears
     /// `watchdogCancelInFlight`: a re-issue sets the flag only after this
@@ -356,7 +356,7 @@ extension Strap {
 
     /// The watchdog fired: a connect attempt has been pending
     /// ``connectStallTimeout`` with no answer. Cancel it and, in the same
-    /// turn, issue a fresh pending connect — never a cooldown wait, which
+    /// turn, issue a fresh pending connect, never a cooldown wait, which
     /// would leave nothing pending for iOS to wake the app on if it
     /// suspended in the interval. With no manager or target there is
     /// nothing to cancel or re-issue, so the handover keeps the old
@@ -368,7 +368,7 @@ extension Strap {
                                              timeout: connectStallTimeout)
         else { return }
         connectIssuedAt = nil
-        onLog?("connect pending \(Int(Date().timeIntervalSince(issuedAt)))s with no answer — cancelling the attempt and re-issuing it at once")
+        onLog?("connect pending \(Int(Date().timeIntervalSince(issuedAt)))s with no answer; cancelling the attempt and re-issuing it at once")
         guard let target = peripheral ?? wantedPeripheral, let manager else {
             scheduleReconnect()
             return

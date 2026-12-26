@@ -43,7 +43,7 @@ final class ReconnectPolicyTests: XCTestCase {
 
     // MARK: ReconnectPolicy.failedConnect retry decision
 
-    /// The field case (Kern report K-FA1E): a settled link drops, the
+    /// The field case (a reported overnight drop): a settled link drops, the
     /// pending connect FAILS ("Failed to encrypt the connection"). The
     /// attempt must be retried, not terminal — otherwise the retry chain
     /// dies on the first failed shot and the strap stays dead until a
