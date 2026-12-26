@@ -268,6 +268,18 @@ import Foundation
     }
     var reconnectScheduled = false
     var manuallyDisconnected = false
+    /// Bumped by ``disconnect()``. A delayed reconnect captures the
+    /// generation it was scheduled at and checks it before acting
+    /// (`ReconnectPolicy.delayedReconnectMayAct`): one scheduled before a
+    /// deliberate disconnect must not fire into the fresh connection
+    /// ``connect(to:)`` then builds, which clears ``manuallyDisconnected``.
+    var connectionGeneration = 0
+    /// The ackParams of the last history burst a session refused as damaged
+    /// (see ``HistorySync``'s burstDamaged). The next ``syncHistory()``
+    /// passes them to its session, which treats the same burst damaged again
+    /// as normal (acked) instead of refusing it for ever. Cleared when a
+    /// burst with those params is acked, or arrives undamaged.
+    var refusedBurstAckParams: [UInt8]?
     var wantedIdentifier: String?
     var wantedPeripheral: CBPeripheral?
     /// When this link came up, nil between links. The drop handler measures
@@ -329,6 +341,9 @@ import Foundation
     ///   what survives between a scan and a connect.
     public func connect(to identifier: String) {
         guard manager == nil else { return }
+        // A deliberate disconnect() is over: this connect wants the link,
+        // and auto-reconnect must be able to follow a drop again.
+        manuallyDisconnected = false
         self.wantedIdentifier = identifier
         // A peripheral object belongs to the manager that produced it; a
         // new manager must not inherit one from an earlier session.
@@ -388,21 +403,42 @@ import Foundation
     /// one; the caller asked to be done.
     public func disconnect() {
         manuallyDisconnected = true
+        // Invalidate any delayed reconnect already in flight: it captured
+        // this generation and must not act on a fresh connection once
+        // ``connect(to:)`` clears the manual flag.
+        connectionGeneration += 1
+        reconnectScheduled = false
         clearConnectWatchdog()
         if let peripheral {
             manager?.cancelPeripheralConnection(peripheral)
         }
+        // A pending delayed reconnect can keep the old manager alive for a
+        // while; its late callbacks must not reach the next connection.
+        manager?.delegate = nil
         manager = nil
         peripheral = nil
+        clearLinkReceiveState()
+        deviceInfo = nil
+        batteryLevel = nil
+        linkUpAt = nil
+        restoredLink = false
+        historySession?.noteLinkDropped()
+        setPhase(.disconnected)
+    }
+
+    /// Clears the per-link receive state that must not survive the link:
+    /// half a frame splicing into the next session (``fragmentBuffers``),
+    /// the console channel and its pending writes (they belong to the old
+    /// peripheral), the command queue, and the hello/clock marks. Called
+    /// on a drop (the delegate) and on a deliberate ``disconnect()``.
+    @MainActor func clearLinkReceiveState() {
         writeChar = nil
         consoleInChar = nil
         pendingConsoleWrites = []
         commandWrites.reset()
+        fragmentBuffers = [:]
         helloSent = false
         clockedThisLink = false
-        deviceInfo = nil
-        batteryLevel = nil
-        setPhase(.disconnected)
     }
 
     /// Moves ``phase`` and reports the change. No-op when the phase is

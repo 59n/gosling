@@ -80,13 +80,7 @@ extension Strap: CBCentralManagerDelegate {
     @MainActor private func reattachRestored(_ p: CBPeripheral) {
         peripheral = p
         connectedIdentifier = p.identifier.uuidString
-        fragmentBuffers = [:]
-        writeChar = nil
-        consoleInChar = nil
-        pendingConsoleWrites = []
-        commandWrites.reset()
-        helloSent = false
-        clockedThisLink = false
+        clearLinkReceiveState()
         linkUpAt = Date()
         // The subscriptions iOS restored can be stale (claiming notifying
         // while delivering nothing), so this link's subscription pass runs
@@ -244,10 +238,7 @@ extension Strap: CBCentralManagerDelegate {
                 return
             }
             clearConnectWatchdog()
-            writeChar = nil
-            commandWrites.reset()
-            helloSent = false
-            clockedThisLink = false
+            clearLinkReceiveState()
             // How long the dropped link was up, so the reconnect policy can
             // tell a fast-cycle drop (wait the cooldown) from a settled one
             // (connect at once, it survives suspension).
@@ -297,12 +288,21 @@ extension Strap: CBCentralManagerDelegate {
             }
         case .connectAfter(let wait):
             reconnectScheduled = true
+            // The generation this reconnect was scheduled at: a disconnect()
+            // bumps it, and the closure below must not act on the fresh
+            // connection connect(to:) then builds (it would reconnect the
+            // old target onto the new manager).
+            let generation = connectionGeneration
             setPhase(.reconnecting(after: wait))
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
                 // Runs on the main queue, the same queue everything here lives
                 // on, so no locking is needed.
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    guard ReconnectPolicy.delayedReconnectMayAct(scheduledGeneration: generation,
+                                                                 currentGeneration: self.connectionGeneration) else {
+                        return
+                    }
                     self.reconnectScheduled = false
                     guard self.autoReconnect, !self.manuallyDisconnected else { return }
                     // Fresh session: hello re-fires from characteristic discovery.
@@ -601,6 +601,16 @@ extension Strap: CBPeripheralDelegate {
                 if droppedFrames <= 5 {
                     let preview = bytes.prefix(20).map { String($0, radix: 16, uppercase: true) }.joined(separator: " ")
                     onConsoleLine?("gosling: dropped frame #\(droppedFrames) (\(bytes.count) bytes): \(preview)")
+                }
+                // The open history session hears about the damaged bytes: the
+                // kind of a damaged frame cannot be trusted, so any damaged
+                // frame inside a burst marks that burst damaged and its ack is
+                // refused, keeping the records on the strap (see
+                // `HistorySync.noteDamagedFrame(_:)`). Outside a burst the
+                // session ignores them. A frame whose checksums hold is only
+                // of a type Gosling does not know: nothing was lost.
+                if !Frame.checksumsHold(bytes) {
+                    historySession?.noteDamagedFrame(bytes)
                 }
                 return
             }

@@ -294,4 +294,161 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertFalse(session.acknowledgeBurst(), "no ack after the session was superseded")
         XCTAssertFalse(log.entries.contains { $0.command == 0x17 }, "the held ack never goes out")
     }
+
+    // MARK: damaged bursts: the refused ack keeps the records on the strap
+
+    /// A history START event, the way the strap sends it.
+    private func startFrame() -> Frame {
+        makeFrame(payload: [0x31, 0x06, 0x01, 0x06, 0x1d, 0x6b, 0x47])
+    }
+
+    /// A well-formed frame damaged on the wire: one payload byte flipped,
+    /// so the CRC32 fails and Frame(bytes) returns nil.
+    private func damagedFrameBytes() -> [UInt8] {
+        var raw = makeFrame(payload: [0x2F, 0x12, 0x00, 0x00, 0x00, 0x00]).raw
+        raw[12] ^= 0xFF
+        XCTAssertNil(Frame(raw), "the damaged bytes must fail the frame parse")
+        return raw
+    }
+
+    /// A burst with a damaged frame in it is never acked: no 0x17 goes out,
+    /// the session ends with the abort (0x14), and burstDamaged replaces
+    /// burstEnd. The un-acked records stay on the strap, so the next session
+    /// receives the burst again.
+    func testDamagedBurstIsRefusedNotAcked() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        let damaged = damagedFrameBytes()
+
+        session.ingest(startFrame())
+        session.ingest(recordFrame())
+        session.noteDamagedFrame(damaged)
+        session.ingest(endFrame())
+
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 },
+                       "a damaged burst is never acked")
+        XCTAssertEqual(log.entries.last?.command, 0x14, "the session ends with the abort")
+        XCTAssertTrue(session.finished)
+        XCTAssertFalse(session.hasPendingAck)
+        XCTAssertEqual(session.recordCount, 1, "the intact record was still handed over")
+        XCTAssertTrue(events.contains(.damagedFrame(damaged)),
+                      "the damaged bytes are handed over as they arrive")
+        XCTAssertEqual(events.last, .burstDamaged, "burstDamaged replaces burstEnd")
+    }
+
+    /// The same burst damaged twice is treated normally: its bytes were
+    /// already handed over as damagedFrame, so refusing the ack again would
+    /// block the sync for ever. The first session hands the refused params
+    /// over; the session carrying them acks the burst.
+    func testSameBurstDamagedTwiceIsAcked() {
+        let (first, firstLog) = makeSession()
+        first.start()
+        var refused: [UInt8]?
+        first.onBurstRefused = { refused = $0 }
+        let damaged = damagedFrameBytes()
+        first.ingest(startFrame())
+        first.noteDamagedFrame(damaged)
+        first.ingest(endFrame())
+        XCTAssertTrue(first.finished)
+        XCTAssertFalse(firstLog.entries.contains { $0.command == 0x17 })
+        XCTAssertEqual(refused, expectedAck, "the refused params go to Strap")
+
+        let (second, secondLog) = makeSession()
+        second.refusedAckParams = refused
+        second.start()
+        var events: [HistorySync.Event] = []
+        second.onEvent = { events.append($0) }
+        second.ingest(startFrame())
+        second.noteDamagedFrame(damaged)
+        second.ingest(endFrame())
+
+        XCTAssertEqual(secondLog.entries.filter { $0.command == 0x17 }.first?.params, expectedAck)
+        XCTAssertTrue(events.contains(.burstEnd))
+        XCTAssertFalse(events.contains(.burstDamaged))
+        XCTAssertFalse(second.finished, "the session carries on: the burst was acked")
+    }
+
+    /// A clean resend of the refused burst acks as normal: the remembered
+    /// params must not distort an undamaged burst.
+    func testCleanResendOfTheRefusedBurstIsAcked() {
+        let (session, log) = makeSession()
+        session.refusedAckParams = expectedAck
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+
+        session.ingest(startFrame())
+        session.ingest(recordFrame())
+        session.ingest(endFrame())
+
+        XCTAssertEqual(log.entries.filter { $0.command == 0x17 }.first?.params, expectedAck)
+        XCTAssertTrue(events.contains(.burstEnd))
+        XCTAssertFalse(session.finished)
+    }
+
+    /// A damaged frame outside a burst is ignored: it marks nothing, reports
+    /// nothing, and the next burst acks as normal.
+    func testDamagedFrameOutsideABurstIsIgnored() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+
+        session.noteDamagedFrame(damagedFrameBytes())
+        XCTAssertEqual(events, [], "outside a burst the damaged bytes mark nothing")
+
+        session.ingest(startFrame())
+        session.ingest(endFrame())
+        XCTAssertEqual(log.entries.filter { $0.command == 0x17 }.first?.params, expectedAck)
+        XCTAssertTrue(events.contains(.burstEnd))
+    }
+
+    /// With holdAcks a damaged burst is refused without holding an ack: no
+    /// pendingAck, and acknowledgeBurst() has nothing to send.
+    func testHoldAcksRefusesTheDamagedBurstWithoutHoldingAnAck() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        session.ingest(startFrame())
+        session.noteDamagedFrame(damagedFrameBytes())
+        session.ingest(endFrame())
+
+        XCTAssertTrue(session.finished)
+        XCTAssertFalse(session.hasPendingAck, "no ack, held or otherwise")
+        XCTAssertFalse(session.acknowledgeBurst())
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
+    }
+
+    /// With holdAcks the second damage of the same burst is treated
+    /// normally: the ack is held for acknowledgeBurst().
+    func testHoldAcksHoldsTheAckedSecondDamage() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.refusedAckParams = expectedAck
+        session.start()
+        session.ingest(startFrame())
+        session.noteDamagedFrame(damagedFrameBytes())
+        session.ingest(endFrame())
+
+        XCTAssertTrue(session.hasPendingAck, "the second damage is treated normally: the ack is held")
+        XCTAssertTrue(session.acknowledgeBurst())
+        XCTAssertEqual(log.entries.last?.command, 0x17)
+        XCTAssertEqual(log.entries.last?.params, expectedAck)
+    }
+
+    /// The damaged flag resets at each START: a damage in one burst does not
+    /// carry into the next burst's END.
+    func testDamagedFlagResetsAtEachStart() {
+        let (session, log) = makeSession()
+        session.start()
+        session.ingest(startFrame())
+        session.noteDamagedFrame(damagedFrameBytes())
+        session.ingest(startFrame())          // a new burst: the flag resets
+        session.ingest(endFrame())
+
+        XCTAssertEqual(log.entries.filter { $0.command == 0x17 }.first?.params, expectedAck,
+                       "the damage marked the first burst; the second acks as normal")
+    }
 }

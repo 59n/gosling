@@ -74,12 +74,27 @@ import Foundation
         /// strap like any other record, so an app that ignores this event
         /// loses the record for good.
         case unparsedRecord(Frame)
+        /// Bytes that failed to parse as a frame (a bad checksum or a
+        /// length mismatch) arrived while a burst was open, between
+        /// its START and END. The raw bytes are handed over as they arrive:
+        /// the kind of a damaged frame cannot be trusted, so the app cannot
+        /// tell which record they carried. Any damaged frame in a burst
+        /// marks that burst damaged; see ``burstDamaged``.
+        case damagedFrame([UInt8])
         /// A burst ended. Unless ``HistorySync/holdAcks`` is set, the
         /// session has already sent the strap's ack (the ack is what makes
         /// the strap send the next burst), so this is purely informational.
         /// With ``HistorySync/holdAcks`` set, the drain now waits for
         /// ``HistorySync/acknowledgeBurst()``.
         case burstEnd
+        /// A burst ended with damaged frames inside it. No ack was sent and
+        /// no ack is held: the session ended with the abort (0x14), so the
+        /// un-acked records stay on the strap and the next
+        /// ``Strap/syncHistory()`` receives the burst again. The damaged
+        /// bytes were already handed over as ``damagedFrame(_:)``. The same
+        /// burst damaged a second time is acked as normal instead, so a
+        /// permanently bad record cannot block the sync for ever.
+        case burstDamaged
         /// Every record is handed over. `records` counts the packets this
         /// session received.
         case complete(records: Int)
@@ -135,6 +150,26 @@ import Foundation
 
     /// The held ack's params, while ``holdAcks`` keeps one back.
     private var pendingAck: [UInt8]?
+
+    /// The ackParams of the last burst a previous session refused as damaged,
+    /// set by ``Strap/syncHistory()``. An END carrying these params that is
+    /// damaged again is treated normally (acked or held, ``Event/burstEnd``):
+    /// its bytes were already handed over as ``Event/damagedFrame(_:)``, and
+    /// refusing it again would block the sync for ever.
+    var refusedAckParams: [UInt8]?
+
+    /// Called when this session refuses a burst END as damaged, with the
+    /// ackParams it refused, so ``Strap`` can remember them for the next
+    /// session. Set by ``Strap/syncHistory()``.
+    var onBurstRefused: (([UInt8]) -> Void)?
+
+    /// True between a burst START and its END: a damaged frame inside this
+    /// window marks the burst damaged (``noteDamagedFrame(_:)``).
+    private var burstOpen = false
+
+    /// True when a damaged frame arrived inside the open burst; the END
+    /// refuses its ack instead of acking. Resets at each START.
+    private var burstDamaged = false
 
     /// True once the session ended, by completion, abort or a dropped link.
     /// A finished session ignores further frames; start a new one with
@@ -214,11 +249,29 @@ import Foundation
         guard let event = frame.historyEvent else { return }
         switch event.meta {
         case .start:
+            burstOpen = true
+            burstDamaged = false   // the damaged flag resets at each START
             onEvent?(.burstStart)
         case .end:
+            burstOpen = false
             // The ack is the strap's next-burst trigger. It copies the END
             // event's sector:offset bytes RAW, uninterpreted.
             // With holdAcks the ack waits for acknowledgeBurst().
+            if burstDamaged, let params = event.ackParams, params != refusedAckParams {
+                // The burst carried frames Gosling could not parse: no ack
+                // and no held ack, the session ends with the abort, and
+                // burstDamaged replaces burstEnd. The un-acked records stay
+                // on the strap, so the next session receives the burst again.
+                // The params go to Strap: the same burst damaged again is
+                // treated normally, its bytes already handed over, so a
+                // permanently bad record cannot block the sync for ever.
+                finished = true
+                pendingAck = nil
+                onBurstRefused?(params)
+                send(0x14, [0x00])
+                onEvent?(.burstDamaged)
+                return
+            }
             if let params = event.ackParams {
                 if holdAcks { pendingAck = params } else { send(0x17, params) }
             }
@@ -227,6 +280,18 @@ import Foundation
             finished = true
             onEvent?(.complete(records: recordCount))
         }
+    }
+
+    /// Called by ``Strap`` when bytes arriving on a frame channel failed to
+    /// parse as a frame while a session is open. The kind of a damaged frame
+    /// cannot be trusted, so this cannot tell what record they carried: the
+    /// raw bytes are handed over as ``Event/damagedFrame(_:)``, and while a
+    /// burst is open they mark that burst damaged. Damaged frames outside a
+    /// burst are ignored.
+    func noteDamagedFrame(_ bytes: [UInt8]) {
+        guard !finished, burstOpen else { return }
+        onEvent?(.damagedFrame(bytes))
+        burstDamaged = true
     }
 
     /// Called by ``Strap`` when the link drops under a live session.

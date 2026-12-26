@@ -74,6 +74,20 @@ enum ReconnectPolicy {
     static func isOurWatchdogCancel(cancelInFlight: Bool, linkUp: Bool) -> Bool {
         cancelInFlight && !linkUp
     }
+
+    /// Whether a delayed reconnect closure scheduled at generation
+    /// `scheduledGeneration` may still act when the strap is now at
+    /// `currentGeneration`.
+    ///
+    /// `disconnect()` bumps the generation: a reconnect scheduled before a
+    /// deliberate disconnect must not fire into the fresh connection
+    /// ``Strap/connect(to:)`` then builds (it would reconnect the old target
+    /// onto the new manager). Pure, so the staleness cut is testable
+    /// without a strap; the delayed closure in `Strap.scheduleReconnect`
+    /// is the caller.
+    static func delayedReconnectMayAct(scheduledGeneration: Int, currentGeneration: Int) -> Bool {
+        scheduledGeneration == currentGeneration
+    }
 }
 
 /// The notify writes for one characteristic on a subscription pass.

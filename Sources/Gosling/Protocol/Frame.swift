@@ -141,6 +141,16 @@ public struct Frame: Equatable, Sendable {
         self.params = Array(bytes[11..<payloadEnd])
     }
 
+    /// Whether bytes are one whole frame with both checksums right, whatever
+    /// its type or routing. Tells an intact frame of an unknown type (0x36
+    /// occurs in our captures) from one damaged on the way.
+    static func checksumsHold(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count >= 12, bytes[0] == startOfFrame,
+              crc16Modbus(Array(bytes[0...5])) == le16(bytes, 6),
+              Int(le16(bytes, 2)) == bytes.count - 8 else { return false }
+        return crc32(Array(bytes[8..<(bytes.count - 4)])) == le32(bytes, bytes.count - 4)
+    }
+
     /// If this frame is a response, its echoed request seq, result byte and
     /// body (the firmware prefixes every reply with those two bytes).
     public var response: Response? {

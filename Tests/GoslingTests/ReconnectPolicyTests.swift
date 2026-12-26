@@ -140,6 +140,18 @@ final class ReconnectPolicyTests: XCTestCase {
         XCTAssertFalse(ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: false, linkUp: true))
     }
 
+    // MARK: ReconnectPolicy.delayedReconnectMayAct
+
+    /// A delayed reconnect is only valid within its own generation: a
+    /// disconnect() bumps the generation, and a closure scheduled before
+    /// that must not act on the fresh connection connect(to:) then builds.
+    func testDelayedReconnectMayActOnlyWithinItsGeneration() {
+        XCTAssertTrue(ReconnectPolicy.delayedReconnectMayAct(scheduledGeneration: 4, currentGeneration: 4))
+        XCTAssertFalse(ReconnectPolicy.delayedReconnectMayAct(scheduledGeneration: 3, currentGeneration: 4),
+                       "a reconnect scheduled before the disconnect is stale")
+        XCTAssertFalse(ReconnectPolicy.delayedReconnectMayAct(scheduledGeneration: 5, currentGeneration: 4))
+    }
+
     // MARK: NotifyPlan
 
     /// A fresh link subscribes with a single write, whether or not the

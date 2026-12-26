@@ -176,6 +176,11 @@ extension Strap {
     /// ``HistorySync/Event/superseded``), sends nothing more, and leaves
     /// its un-acked records on the strap for this one.
     ///
+    /// A burst carrying frames that fail to parse has its ack refused
+    /// (``HistorySync/Event/burstDamaged``): its records stay on the strap
+    /// and come again in the next session. A burst that stays damaged is
+    /// acked the second time, so the sync cannot block for ever.
+    ///
     /// ```swift
     /// let session = strap.syncHistory()
     /// session.onEvent = { event in ... }
@@ -184,7 +189,20 @@ extension Strap {
     public func syncHistory() -> HistorySync {
         historySession?.retire()
         let session = HistorySync { [weak self] command, params in
+            // An ack for the burst position a previous session refused as
+            // damaged clears the memory: that position is acked now (also
+            // via acknowledgeBurst() under holdAcks), undamaged or damaged
+            // but handed over, and the strap can free it.
+            if command == 0x17, params == self?.refusedBurstAckParams {
+                self?.refusedBurstAckParams = nil
+            }
             self?.send(command: command, params: params)
+        }
+        // The refused burst's params ride into this session: the same burst
+        // damaged again is treated normally instead of blocked for ever.
+        session.refusedAckParams = refusedBurstAckParams
+        session.onBurstRefused = { [weak self] params in
+            self?.refusedBurstAckParams = params
         }
         historySession = session
         session.start()
