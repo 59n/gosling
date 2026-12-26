@@ -26,7 +26,7 @@ v0.3.5.
    for wire facts, and they say WHY, with the measurement.
 5. `UNKNOWNS.md`: every open question, with what would settle it. CHECK IT before you
    "discover" something: several questions are already answered here, with
-   the firmware function addresses that proved them.
+   the measurements that settled them.
 
 ## Wiring it up (the five-minute version)
 
