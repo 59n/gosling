@@ -44,7 +44,7 @@ final class SyntheticFixtureTests: XCTestCase {
 
     // MARK: - synthetic-realtime-ppg
 
-    /// The synthetic burst-5 record: base code 192,456, HR 60, and 24
+    /// The synthetic burst-5 record: base code 192,456, motion 0.01, and 24
     /// AC-coupled deltas tracing a full pulse.
     func testSyntheticBurst5Decodes() throws {
         let fixture = try Fixture.bundled("synthetic-realtime-ppg")
@@ -54,7 +54,7 @@ final class SyntheticFixtureTests: XCTestCase {
         }
         XCTAssertEqual(record.burstIndex, 5)
         XCTAssertEqual(record.ppgBaseCode, 192_456)
-        XCTAssertEqual(record.heartRate, 60)
+        XCTAssertEqual(record.motionIntensity, 0.01, accuracy: 1e-6)
         XCTAssertEqual(record.ppgDeltas.count, 24)
         XCTAssertEqual(record.ppgDeltas.first, 460)
         XCTAssertEqual(record.ppgDeltas[6], -942, "the trough of the pulse")
@@ -72,7 +72,7 @@ final class SyntheticFixtureTests: XCTestCase {
         }
         XCTAssertEqual(record.burstIndex, 1)
         XCTAssertEqual(record.ppgBaseCode, 364_286)
-        XCTAssertEqual(record.heartRate, 62)
+        XCTAssertEqual(record.motionIntensity, 0.02, accuracy: 1e-6)
         XCTAssertEqual(record.ppgDeltas.first, 1080)
         XCTAssertEqual(Array(record.undecodedTail.prefix(2)), [0x00, 0x40],
                        "the raw pair differs from burst 5's 0x347A")

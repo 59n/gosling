@@ -77,7 +77,7 @@ enum RealtimeTestBytes {
         burstIndex: UInt16 = 5,
         baseCode: UInt32 = 192_456,
         deltas: [Int16]? = nil,
-        heartRate: UInt8 = 60,
+        motion: [UInt8] = [0, 0, 0, 0],
         rawPair: UInt16 = 0x347A
     ) -> [UInt8] {
         var p = [UInt8](repeatElement(0, count: 76))
@@ -101,7 +101,7 @@ enum RealtimeTestBytes {
         for (i, d) in ds.enumerated() {
             put16(UInt16(bitPattern: d), 27 + i * 2)
         }
-        p[78 - 8] = heartRate
+        for i in 0..<4 { p[75 - 8 + i] = motion[i] }     // motion float @75-78
         return p
     }
 }

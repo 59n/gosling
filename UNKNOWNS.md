@@ -12,10 +12,11 @@ on our own captures.
 ## The sensor streams
 
 - **The real-time record's leftovers.** `RealtimeRecord` (PPG base code +
-  24 AC-coupled deltas + HR byte) is decoded and attested by capture
-  statistics. *Remaining:* the per-burst u16
-  pair at @19-20 (constant within a burst, different between bursts) and
-  the four raw bytes @75/@79/@81/@82.
+  24 AC-coupled deltas + the motion float at @75-78, identical to the
+  historical record's @41 in 840 of 840 paired records) is decoded and
+  attested by capture statistics. Byte 78 is not heart rate (issue #2).
+  *Remaining:* the per-burst u16 pair at @19-20 (constant within a burst,
+  different between bursts) and the three raw bytes @79/@81/@82.
 - **The rev-21 raw record.** Settled, kept here for the evidence:
   on this strap `armRawStream()` delivers revision-21 records (not the
   revision-17 layout other clients describe), 1232 bytes: a 20-byte header,

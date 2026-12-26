@@ -11,13 +11,13 @@
     {
       "direction": "rx",
       "cmd": "0x2f",
-      "frame": "aa 01 50 00 01 00 35 41 2f 1a 80 cb 05 1a 01 a4 0c 20 6b 7a 34 05 00 c8 ef 02 00 cc 01 aa 01 b8 01 85 01 14 00 ca fc 52 fc ee fc c6 fd ac fe 91 ff 72 ff 2d ff 21 ff b7 ff 96 ff 26 00 33 00 a7 00 d0 00 0b 01 e5 00 23 01 6b 01 00 00 00 3c 00 00 00 00 00 87 36 de bb",
-      "note": "real-time PPG burst 5: base code 192456, 24 AC-coupled deltas, HR byte 60 at @78, raw u16 pair @19-20 = 0x347A."
+      "frame": "aa 01 50 00 01 00 35 41 2f 1a 80 cb 05 1a 01 a4 0c 20 6b 7a 34 05 00 c8 ef 02 00 cc 01 aa 01 b8 01 85 01 14 00 ca fc 52 fc ee fc c6 fd ac fe 91 ff 72 ff 2d ff 21 ff b7 ff 96 ff 26 00 33 00 a7 00 d0 00 0b 01 e5 00 23 01 6b 01 0a d7 23 3c 00 00 00 00 00 1d e0 7d dc",
+      "note": "real-time PPG burst 5: base code 192456, 24 AC-coupled deltas, motion 0.01 at @75-78, raw u16 pair @19-20 = 0x347A."
     },
     {
       "direction": "rx",
       "cmd": "0x2f",
-      "frame": "aa 01 50 00 01 00 35 41 2f 1a 80 c7 05 1a 01 40 0c 20 6b 00 40 01 00 fe 8e 05 00 38 04 0c 02 3d 00 af 02 0a 06 10 05 f0 05 a9 fe aa fe aa fe 06 ff 0c ff 0e ff 82 fa 86 fe 80 fc 3a ff b3 ff f3 ff b3 ff 1a ff f2 ff b3 ff fa fe 00 00 00 3e 00 00 00 00 00 4e 96 bd 8f",
+      "frame": "aa 01 50 00 01 00 35 41 2f 1a 80 c7 05 1a 01 40 0c 20 6b 00 40 01 00 fe 8e 05 00 38 04 0c 02 3d 00 af 02 0a 06 10 05 f0 05 a9 fe aa fe aa fe 06 ff 0c ff 0e ff 82 fa 86 fe 80 fc 3a ff b3 ff f3 ff b3 ff 1a ff f2 ff b3 ff fa fe 0a d7 a3 3c 00 00 00 00 00 2d 0b c0 2d",
       "note": "real-time PPG burst 1: the @19-20 pair carries 0x4000, proving the pair is per-burst state."
     }
   ]

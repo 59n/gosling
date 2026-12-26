@@ -285,8 +285,9 @@ against 4%, and it is set on 31% of awake records but 3% of asleep ones. Bit 1 h
 
 Bytes 75–78 are identical to the revision-18 motion float of the same second in 840 of 840 paired
 records. Byte 78, the float's top byte, therefore often looks like a resting heart rate (it is within
-5 of the real heart rate in 558 of 840 records), but **it is not heart rate**. Gosling up to 0.3.3
-exposed it as `RealtimeRecord.heartRate`; that is being corrected (issue #2).
+5 of the real heart rate in 558 of 840 records), but **it is not heart rate**. Gosling up to 0.3.5
+exposed it as `RealtimeRecord.heartRate`. From 0.3.6 it is ``RealtimeRecord/motionIntensity`` and
+`heartRate` is always nil (issue #2, reported by Noah Byrnes).
 
 ### Revisions 22, 17 and 16
 
@@ -317,7 +318,10 @@ The sensor ids (3 and 5) and flags (0 and 2) are the same in all 216 captured re
 axes and scale are checked against gravity on two captures: turning the first still reading by the integrated
 gyroscope lands within about 2° of the next one (details in UNKNOWNS.md).
 Some MG captures from other people carry a different revision (17, an ECG record); Gosling exposes the
-revision and decodes only what has been verified for it.
+revision and decodes only what has been verified for it. The revision-17 heart-rate, variability and
+sample fields are read only on revision 17: on revision 21 the same offsets fall inside the accelerometer
+arrays, and reading them gave a "heart rate" of 209 against a real 69 (issue #1, reported by Noah Byrnes).
+On our own revision-21 records that byte ranges from 102 to 226 during a seated session.
 
 ## The standard services
 

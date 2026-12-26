@@ -3,8 +3,7 @@ import XCTest
 
 /// The real-time record (0x2F / 0x1a): the optical PPG burst. This file
 /// carries the waveform tests, including the reconstruction of absolute
-/// samples from base code + deltas, and the @27-vs-@78 heart-rate
-/// resolution.
+/// samples from base code + deltas, and the motion float at @75.
 final class RealtimeRecordTests: XCTestCase {
     private func record(_ payload: [UInt8]) throws -> RealtimeRecord {
         let frame = makeTestFrame(payload: payload)
@@ -44,21 +43,28 @@ final class RealtimeRecordTests: XCTestCase {
                        "65 occurs: the index is not a 1...26 channel id")
     }
 
-    func testHeartRateByteAt78() throws {
-        let record = try record(RealtimeTestBytes.payload(heartRate: 62))
-        XCTAssertEqual(record.heartRate, 62)
-        let zero = try self.record(RealtimeTestBytes.payload(heartRate: 0))
-        XCTAssertNil(zero.heartRate)
+    func testMotionFloatAt75() throws {
+        let record = try record(RealtimeTestBytes.payload(motion: [0x0A, 0xD7, 0x23, 0x3C]))
+        // 0x0A 0xD7 0x23 0x3C LE is Float32 0.01, the historical
+        // record's motion intensity for the same second.
+        XCTAssertEqual(record.motionIntensity, 0.01, accuracy: 1e-6)
+        let frame = makeTestFrame(payload: RealtimeTestBytes.payload(motion: [0x0A, 0xD7, 0x23, 0x3C]))
+        let packet = try XCTUnwrap(DataPacket(frame: frame))
+        XCTAssertNil(packet.heartRate, "byte 78 was motion, not heart rate")
+        // The motion bytes sit past the deltas: the waveform is unchanged.
+        let zeros = try self.record(RealtimeTestBytes.payload(motion: [0, 0, 0, 0]))
+        XCTAssertEqual(record.ppgSamples, zeros.ppgSamples)
     }
 
     func testUnpinnedBytesShipRaw() throws {
         let record = try record(RealtimeTestBytes.payload())
-        // The per-burst-constant pair @19-20 plus @75/@79/@81/@82, in
-        // frame order, nothing invented.
-        XCTAssertEqual(record.undecodedTail, [0x7A, 0x34, 0x00, 0x00, 0x00, 0x00])
+        // The per-burst-constant pair @19-20 plus @79/@81/@82, in
+        // frame order, nothing invented. Bytes 75-78 are the motion
+        // float and are decoded, not shipped raw.
+        XCTAssertEqual(record.undecodedTail, [0x7A, 0x34, 0x00, 0x00, 0x00])
     }
 
-    /// The golden burst-5 record: base 192,456, HR 60, and the 24 deltas
+    /// The golden burst-5 record: base 192,456, and the 24 deltas
     /// that trace a full pulse (rise, fall to -942, recovery).
     func testGoldenFixtureBurst5() throws {
         guard let fixture = try Fixture.bundledOrPrivate("overnight-realtime-ppg") else {
@@ -72,7 +78,6 @@ final class RealtimeRecordTests: XCTestCase {
         XCTAssertEqual(record.unixTime, 1_797_262_500)
         XCTAssertEqual(record.burstIndex, 5)
         XCTAssertEqual(record.ppgBaseCode, 192_456)
-        XCTAssertEqual(record.heartRate, 60)
         XCTAssertEqual(record.ppgDeltas.count, 24)
         let samples = record.ppgSamples
         XCTAssertEqual(samples.count, 25)
@@ -93,7 +98,6 @@ final class RealtimeRecordTests: XCTestCase {
         }
         XCTAssertEqual(record.burstIndex, 1)
         XCTAssertEqual(record.ppgBaseCode, 364_286)
-        XCTAssertEqual(record.heartRate, 62)
         XCTAssertEqual(record.ppgDeltas.first, 1080)
         XCTAssertEqual(Array(record.undecodedTail.prefix(2)), [0x00, 0x40],
                        "the raw pair differs from burst 5's 0x347A")

@@ -20,7 +20,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.5. Everything below exists and has tests.
+Version 0.3.6. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -164,6 +164,9 @@ yourself).
 - **The rev-21 raw record's accelerometer layout** (4096 counts per g, the same axes as the stored gravity
   reading): noah ([@allen3clix](https://x.com/allen3clix)). Verified here on our own captures before it went
   in; see [UNKNOWNS.md](UNKNOWNS.md).
+- **The real-time record's motion float read as heart rate, and the revision-17 ECG fields read on
+  revision-21 motion records** (issues #1 and #2): Noah Byrnes ([@NoahByrnes](https://github.com/NoahByrnes)).
+  Checked here on our own captures.
 - **Command writes sent twice, the heart-rate flag bits, and the history and reconnect edge cases**
   (issues #3, #4 and #5): CreasyBear ([@CreasyBear](https://github.com/CreasyBear)).
 - **SpO2 status codes and timing, the step counter's resets, offset 75, and the battery pack's event**

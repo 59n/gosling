@@ -132,13 +132,14 @@ def historical_record_payload(
 
 
 def realtime_record_payload(
-    record_index, unix_time, burst_index, base_code, deltas, heart_rate, raw_pair
+    record_index, unix_time, burst_index, base_code, deltas, motion, raw_pair
 ):
     """The 76-byte real-time record (frame offsets 8..83).
 
     The optical PPG burst: raw u16 pair @19, burst index u16 @21, base
     code u32 @23, then 24 little-endian i16 AC-coupled deltas from @27,
-    and the HR byte @78 (0 = no beat detected in this burst).
+    and the motion intensity @75-78, a little-endian float32 (the same
+    value as the historical record's @41; byte 78 is not heart rate).
     """
     p = bytearray(76)
     p[0] = 0x2F
@@ -151,7 +152,7 @@ def realtime_record_payload(
     p[15:19] = put32(base_code)
     for i, delta in enumerate(deltas):
         p[19 + i * 2: 21 + i * 2] = put16(delta & 0xFFFF)
-    p[70] = heart_rate
+    p[67:71] = struct.pack("<f", motion)
     assert len(p) == 76
     return p
 
@@ -290,7 +291,7 @@ def synthetic_realtime_ppg():
         burst_index=5,
         base_code=192_456,
         deltas=BURST5_DELTAS,
-        heart_rate=60,
+        motion=0.01,
         raw_pair=0x347A,
     )
     burst1 = realtime_record_payload(
@@ -299,7 +300,7 @@ def synthetic_realtime_ppg():
         burst_index=1,
         base_code=364_286,
         deltas=BURST1_DELTAS,
-        heart_rate=62,
+        motion=0.02,
         raw_pair=0x4000,
     )
     write_fixture(
@@ -310,7 +311,7 @@ def synthetic_realtime_ppg():
                 "direction": "rx",
                 "cmd": "0x2f",
                 "frame": frame(burst5, to_strap=False),
-                "note": "real-time PPG burst 5: base code 192456, 24 AC-coupled deltas, HR byte 60 at @78, raw u16 pair @19-20 = 0x347A.",
+                "note": "real-time PPG burst 5: base code 192456, 24 AC-coupled deltas, motion 0.01 at @75-78, raw u16 pair @19-20 = 0x347A.",
             },
             {
                 "direction": "rx",

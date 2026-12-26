@@ -9,15 +9,18 @@
 /// seconds, subseconds, signal quality, flags, classifier state, average and
 /// live HR, variability), then up to 100 i16 samples. No Gosling capture
 /// carries a revision-17 record (the test strap sends revision 21, below),
-/// so treat the R17 field names as unverified; only its live-HR offset was
-/// seen to match the 0x28 stream on rev-21 records.
+/// so treat the R17 field names as unverified. The heart-rate, variability
+/// and sample fields are read only from revision 17; on other revisions they
+/// are nil or empty and the bytes stay in ``params`` (issue #1: on revision
+/// 21 those offsets fall inside accelerometer data).
 ///
 /// # Honesty
 ///
 /// The revision byte is exposed, not assumed: only revision 17 has a
-/// field-by-field decode attested. Other revisions parse the sample block by
-/// the same i16-LE rule (the count field is read the same way), but until a
-/// capture attests their headers, ``revision`` is how you tell them apart.
+/// field-by-field decode attested, so only revision 17 gets heart rate,
+/// variability and samples decoded. The other revisions expose revision,
+/// sequence, strap seconds and the signal-quality byte; ``revision`` is how
+/// you tell them apart until a capture attests their headers.
 /// The test strap's rev-21 golden frame (2026-12-14) attests that rev 21 is
 /// a DIFFERENT shape, not a shifted R17: six fixed 100-element arrays behind
 /// a 20-byte header. The six arrays are a 6-axis IMU's samples (three accel
@@ -29,7 +32,7 @@
 /// id and flags bytes (accelerometer 3/0, gyroscope 5/2, the pair that
 /// reads 0x0205). Full testimony in UNKNOWNS.md.
 ///
-/// # Wire layout (frame offsets; the inner record starts at offset 8)
+/// # Wire layout (revision 17; frame offsets; the inner record starts at offset 8)
 ///
 /// ```
 /// 8       1   type = 0x2B
@@ -64,23 +67,28 @@ public struct RealtimeRawSample: Equatable, Sendable {
 
     /// Average heart rate in bpm, when the byte is in a plausible range
     /// (30-220). Nil otherwise (0 = "no reading yet" while the sensor warms).
+    /// Revision 17 only; nil for other revisions.
     public let averageHR: Int?
 
     /// The live heart rate in bpm at the record's instant, same plausibility
-    /// gate as ``averageHR``.
+    /// gate as ``averageHR``. Revision 17 only; nil for other revisions.
     public let liveHR: Int?
 
     /// The signal-quality byte, verbatim (its meanings are the ECG app's, not
-    /// decoded here).
+    /// decoded here). Meaningful only on revision 17, the attested ECG
+    /// layout; on other revisions the byte at this offset belongs to an
+    /// unattested layout and is kept as-is.
     public let signalQualityRaw: UInt8
 
     /// HRV in milliseconds, when available (0xFFFF on the wire means the
-    /// strap has no reading for this record yet).
+    /// strap has no reading for this record yet). Revision 17 only; nil for
+    /// other revisions.
     public let variability: UInt16?
 
     /// The record's i16-LE sample series, signed two's complement. Zero
     /// samples are returned as zeros and never trimmed: a trailing run of
     /// zeros is evidence about the record, not padding to tidy away.
+    /// Revision 17 only; empty for other revisions.
     public let samples: [Int16]
 
     /// The frame's payload bytes exactly as they arrived (everything from
@@ -102,20 +110,31 @@ public struct RealtimeRawSample: Equatable, Sendable {
         self.sequence = Frame.le32(inner, 3)
         self.strapSeconds = Frame.le32(inner, 7)
         self.signalQualityRaw = inner[13]
-        self.averageHR = Self.plausibleHR(inner[19])
-        self.liveHR = Self.plausibleHR(inner[20])
-        let variability = Frame.le16(inner, 21)
-        self.variability = variability == 0xFFFF ? nil : variability
-        let count = Int(Frame.le16(inner, 24))
-        var samples: [Int16] = []
-        samples.reserveCapacity(min(count, 100))
-        for i in 0..<min(count, 100) {
-            let off = 26 + i * 2
-            guard off + 1 < inner.count else { break }
-            let raw = Frame.le16(inner, off)
-            samples.append(Int16(bitPattern: raw))
+        // The ECG fields below are decoded only on revision 17, the one
+        // attested layout. On other revisions (e.g. the rev-21 IMU records)
+        // those offsets fall inside sample arrays, so reading them would
+        // report accelerometer data as heart rate (issue #1).
+        if inner[1] == 17 {
+            self.averageHR = Self.plausibleHR(inner[19])
+            self.liveHR = Self.plausibleHR(inner[20])
+            let variability = Frame.le16(inner, 21)
+            self.variability = variability == 0xFFFF ? nil : variability
+            let count = Int(Frame.le16(inner, 24))
+            var samples: [Int16] = []
+            samples.reserveCapacity(min(count, 100))
+            for i in 0..<min(count, 100) {
+                let off = 26 + i * 2
+                guard off + 1 < inner.count else { break }
+                let raw = Frame.le16(inner, off)
+                samples.append(Int16(bitPattern: raw))
+            }
+            self.samples = samples
+        } else {
+            self.averageHR = nil
+            self.liveHR = nil
+            self.variability = nil
+            self.samples = []
         }
-        self.samples = samples
     }
 
     /// A plausible HR byte (30-220 bpm), nil for 0 ("warming up") and noise.

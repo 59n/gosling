@@ -15,7 +15,8 @@ import Foundation
 ///
 /// Frame offset 27 looks like it could be a direct BPM byte. On this strap
 /// that byte is the low half of the first waveform delta: across 360
-/// captured records @27 equals the HR byte at @78 in 4 of them, the
+/// captured records @27 equals the historical record's heart-rate byte for
+/// the same second in only a handful of them, the
 /// running sum of the 24 LE-i16 deltas starting at @27 reconstructs a
 /// smooth pulse waveform around the absolute code at @23, and peak
 /// counting on that waveform gives 1 beat per second in 222 of 360
@@ -32,8 +33,7 @@ import Foundation
 /// 21-22    2     Burst index (u16 LE, per-burst counter)
 /// 23-26    4     PPG base code (u32 LE, absolute optical ADC code)
 /// 27-74    48    24 PPG deltas (i16 LE); absolute sample i+1 = base + running sum
-/// 75       1     Raw byte (unpinned)
-/// 78       1     Heart rate (BPM byte)
+/// 75-78    4     Motion intensity (Float32 LE, same as the historical record's @41)
 /// 79       1     Raw byte (unpinned)
 /// 81       1     Raw byte (unpinned)
 /// 82       1     Raw byte (unpinned)
@@ -73,17 +73,23 @@ public struct RealtimeRecord: Equatable, Sendable {
     /// peak-count them for beats, autocorrelate them for HR.
     public let ppgDeltas: [Int16]
 
-    /// The heart rate the strap measured during this burst, in BPM: the
-    /// byte at frame offset 78. Nil when 0. Attested: values 59...63
-    /// across the captures, matching the historical record's HR byte for
-    /// the same second (±3 BPM in 216 of 334 overlapping pairs).
-    public let heartRate: UInt8?
+    /// Motion intensity: bytes 75-78, a little-endian Float32. The same
+    /// value as ``HistoricalRecord/motionIntensity`` (frame offset 41
+    /// there) for the same second, identical in 840 of 840 paired records
+    /// on our captures.
+    public let motionIntensity: Float
+
+    /// This record carries no heart rate. The byte formerly read as HR at
+    /// offset 78 was the top byte of ``motionIntensity``.
+    @available(*, deprecated, message: "This record carries no heart rate: byte 78 was the top byte of motionIntensity. Use HistoricalRecord.heartRate or the live 0x28 stream for the same second.")
+    public var heartRate: UInt8? { nil }
 
     // MARK: - The rest, raw
 
     /// The bytes with no attested meaning, in frame order: the u16 pair
     /// at @19-20 (constant per burst, meaning unpinned), and the raw
-    /// bytes at @75, @79, @81 and @82.
+    /// bytes at @79, @81 and @82. Bytes 75-78 are ``motionIntensity``
+    /// and are decoded, not shipped raw.
     public let undecodedTail: [UInt8]
 
     // MARK: - Parsing
@@ -105,11 +111,11 @@ public struct RealtimeRecord: Equatable, Sendable {
             deltas.append(Int16(bitPattern: Frame.le16(bytes, off)))
         }
         self.ppgDeltas = deltas
-        self.heartRate = bytes[78] == 0 ? nil : bytes[78]
+        self.motionIntensity = Float(bitPattern: Frame.le32(bytes, 75))
 
         var tail: [UInt8] = []
         tail += Array(bytes[19..<21])     // per-burst-constant u16 pair
-        tail += [bytes[75], bytes[79], bytes[81], bytes[82]]
+        tail += [bytes[79], bytes[81], bytes[82]]
         self.undecodedTail = tail
     }
 

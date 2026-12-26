@@ -40,7 +40,6 @@ final class DataPacketTests: XCTestCase {
             return XCTFail("expected .realTime, got \(packet)")
         }
         XCTAssertEqual(record.recordIndex, 0x011A_05CB)
-        XCTAssertEqual(record.heartRate, 60)
         XCTAssertEqual(record.burstIndex, 5)
     }
 
@@ -52,7 +51,7 @@ final class DataPacketTests: XCTestCase {
         XCTAssertEqual(historical.date, Date(timeIntervalSince1970: 1_797_262_157))
         XCTAssertEqual(realTime.date, Date(timeIntervalSince1970: 1_797_262_500))
         XCTAssertEqual(historical.heartRate, 58)
-        XCTAssertEqual(realTime.heartRate, 60)
+        XCTAssertNil(realTime.heartRate, "the real-time record carries no heart rate (issue #2)")
     }
 
     func testUnknownMarkerIsNil() {

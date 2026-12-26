@@ -79,14 +79,13 @@ public enum DataPacket: Equatable, Sendable {
     }
 
     /// The heart rate the strap measured this second, in BPM: the raw
-    /// byte both per-second shapes carry (@22 historical, @78 real-time).
-    /// Nil when the byte is 0 (no beat detected), and nil for published
-    /// records, which carry no HR byte.
+    /// byte historical records carry (@22). Only historical records do:
+    /// the real-time record's byte 78 was motion, not HR, so that shape
+    /// returns nil here. Published and raw-ECG records carry no HR byte.
     public var heartRate: UInt8? {
         switch self {
         case .historical(let r): return r.heartRate
-        case .realTime(let r): return r.heartRate
-        case .published, .rawEcg: return nil
+        case .realTime, .published, .rawEcg: return nil
         }
     }
 
