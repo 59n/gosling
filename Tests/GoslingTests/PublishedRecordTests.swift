@@ -33,6 +33,11 @@ final class PublishedRecordTests: XCTestCase {
                                "the first record's timestamp is Dec 15 2026 13:29:12 UTC")
             }
             XCTAssertEqual(record.headWordC, 0x0E14, "constant across the capture")
+            XCTAssertEqual(record.subsecond, 3604, "0.11 s in 32,768ths")
+            // Gravity repeats the historical record's; a worn strap reads ~1 g.
+            let g = try XCTUnwrap(record.gravity)
+            XCTAssertEqual((g.x * g.x + g.y * g.y + g.z * g.z).squareRoot(), 1, accuracy: 0.12)
+            XCTAssertTrue((0.006...0.336).contains(try XCTUnwrap(record.motionIntensity)))
             XCTAssertNil(record.statusBlock)
             XCTAssertEqual(record.blob.count, 163, "the blob is the raw 0x15..0xb7 copy")
         }
@@ -132,6 +137,14 @@ final class PublishedRecordTests: XCTestCase {
     func testShortRevision22FrameIsNil() {
         var p = PublishedTestBytes.revision22Payload()
         p.removeSubrange(100...)                           // no longer a full 188-byte frame
+        XCTAssertNil(PublishedRecord(frame: makeTestFrame(payload: p)))
+    }
+
+    /// Byte 9 is a sequence number on other frame types, so a long event
+    /// frame can hold 0x11 there by chance. It is not a record.
+    func testOtherFrameTypesAreNil() {
+        var p = PublishedTestBytes.filteredEcgPayload()
+        p[0] = 0x30
         XCTAssertNil(PublishedRecord(frame: makeTestFrame(payload: p)))
     }
 

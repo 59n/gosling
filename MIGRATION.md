@@ -56,11 +56,11 @@ What each thing you write by hand today becomes:
 | Manual MTU reassembly (`didWriteValueFor` partial frames, length tracking) | `FrameAccumulator`, one per characteristic, inside `Strap`; you only see whole `Frame`s |
 | The 0x91 hello ritual (write, wait PENDING, wait SUCCESS, parse 128 bytes) | Automatic on write-characteristic discovery; the result is `Strap.onHello` |
 | Live HR from the 0x2A37 profile (indirect + direct RR forms) | `Strap.onHeartRate(bpm, rr)`; `armRealtimeHR()` asks the strap for the other live path |
-| R-R intervals from the wire | Live path: the second value of `Strap.onHeartRate` (ms, parsed by `HeartRateMeasurement.parse`). Historical drain: `DataPacket.rrIntervals` |
+| R-R intervals from the wire | Live path: the second value of `Strap.onHeartRate` (ms, parsed by `HeartRateMeasurement.parse`). Historical drain: `HistoricalRecord.rrIntervals` |
 | The history offload conversation (0x14 abort, 0x22 range, 0x16 trigger, 0x17 acks, burst framing) | `Strap.syncHistory()` -> `HistorySync`; events arrive on `session.onEvent` |
 | Backfilling weeks in sittings | `session.stopAfterRecords = N`, then sync again next sitting (see the `HistorySync` doc comment) |
 | Alarm + buzz + clock writes | `armAlarm(at:)`, `buzz(loops:)`, `setClock()` |
-| The 0x2B raw waveform flood | `armRawStream()` / `stopRawStream()`; samples arrive as `RealtimeRawSample` |
+| The 0x2B raw waveform flood | `armRawStream()` / `stopRawStream()`; records arrive as `RealtimeRawSample`; on revision 21 (motion, what our straps send) read `params`, since `samples` is revision 17 only |
 | Write-refusal retry logic | Inside `Strap` (`Errors.writeNeverLanded`, `LinkEtiquette`); `onWriteRefusal` only if you want to see it |
 | Reconnect timers with magic constants | Inside `Strap`, with the measured cooldown (`LinkEtiquette.reconnectCooldown`, 30s) |
 | `CBCentralManagerOptionRestoreIdentifierKey` + `willRestoreState` reattachment | `Strap(restoreIdentifier: "com.example.strap")`; adoption, resubscribe and reconnect happen for you (see the Background use article) |
@@ -88,9 +88,9 @@ sinks it):
 | Record | Persist | Why |
 | --- | --- | --- |
 | `DataPacket` (historical) | `(unixTime, heartRate, rrIntervals, gravity, motionIntensity, temperatures, sleepState, undecodedTail)` | The one row per second the strap banks. Keep the raw tail alongside your decoded columns: it may gain fields, and old rows should stay re-decodable |
-| `DataPacket` (real-time, 0x2F/0x1a) | `(unixTime, heartRate, ppgDeltas)` as a blob | The PPG bursts are rare and big; one row per burst, never one per sample |
+| `DataPacket` (real-time, 0x2F/0x1a) | `(unixTime, ppgBaseCode, ppgDeltas, motionIntensity)` | The PPG bursts are rare and big; one row per burst, never one per sample |
 | `RealtimeSample` (0x28) | Usually not: it is live-only HR, gone when the link is | Persist it only if you want a live-session log |
-| `RealtimeRawSample` (0x2B) | `(timestamp, samples)` as a blob | The waveform flood is big and bursty; one row per sample-burst, never one row per sample |
+| `RealtimeRawSample` (0x2B) | `(strapSeconds, revision, params)` as a blob | `params` holds the whole record on every revision; `samples` is empty on revision 21. One row per record, never one per sample |
 | `Hello` | One row keyed by serial | Identity is stable; battery/firmware in the same table is fine but will go stale |
 | `Event` / `historyEvent` | Diagnostic log at most | They are session plumbing, not user data |
 
@@ -118,8 +118,9 @@ What an agent migrating a client can lean on without re-measuring:
 - **The hello fires once per connection**, automatically, the moment the
   write characteristic is ready. A reconnect resets it and it fires
   again. You never send the hello yourself.
-- **A dropped link reconnects itself** after the measured 30-second
-  cooldown (`LinkEtiquette.reconnectCooldown`), same peripheral object,
+- **A dropped link reconnects itself** by itself: at once if the link had
+  been up for 30 seconds, otherwise after the measured 30-second cooldown
+  (`LinkEtiquette.reconnectCooldown`), same peripheral object,
   fresh hello. `disconnect()` is the only way out; `autoReconnect = false`
   turns the drop into a plain `.disconnected`.
 - **Stopping a history session never loses records.** The strap frees

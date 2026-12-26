@@ -58,7 +58,8 @@ final class RealtimeRecordTests: XCTestCase {
 
     func testUnpinnedBytesShipRaw() throws {
         let record = try record(RealtimeTestBytes.payload())
-        // The per-burst-constant pair @19-20 plus @79/@81/@82, in
+        XCTAssertEqual(record.subsecond, 0x347A, "0.41 s in 32,768ths")
+        // The sub-second stamp @19-20 plus @79/@81/@82, in
         // frame order, nothing invented. Bytes 75-78 are the motion
         // float and are decoded, not shipped raw.
         XCTAssertEqual(record.undecodedTail, [0x7A, 0x34, 0x00, 0x00, 0x00])
@@ -86,9 +87,20 @@ final class RealtimeRecordTests: XCTestCase {
         XCTAssertEqual(samples.min(), 192_456 - 2591)
     }
 
-    /// The golden burst-1 record proves the @19-20 pair is per-burst
-    /// state: burst 1 carries 0x4000 where burst 5 carries 0x347A.
-    func testGoldenFixtureBurst1ShowsPerBurstRawPair() throws {
+    /// The base code is signed. In our captures it drops below zero in 30 of
+    /// 1,487 records (lowest -67,055), and the waveform runs on into those
+    /// from the second before; read as unsigned it would jump to 4 billion.
+    func testNegativeBaseCodeIsSigned() throws {
+        var payload = RealtimeTestBytes.payload()
+        payload.replaceSubrange(15..<19, with: [0x11, 0xFA, 0xFE, 0xFF])   // frame offset 23
+        let record = try record(payload)
+        XCTAssertEqual(record.ppgBaseCode, -67_055)
+        XCTAssertEqual(record.ppgSamples.first, -67_055)
+    }
+
+    /// The golden burst-1 record: a different sub-second stamp (0x4000)
+    /// from burst 5's 0x347A.
+    func testGoldenFixtureBurst1() throws {
         guard let fixture = try Fixture.bundledOrPrivate("overnight-realtime-ppg") else {
             throw XCTSkip("private capture not present")
         }
@@ -100,6 +112,6 @@ final class RealtimeRecordTests: XCTestCase {
         XCTAssertEqual(record.ppgBaseCode, 364_286)
         XCTAssertEqual(record.ppgDeltas.first, 1080)
         XCTAssertEqual(Array(record.undecodedTail.prefix(2)), [0x00, 0x40],
-                       "the raw pair differs from burst 5's 0x347A")
+                       "the stamp differs from burst 5's 0x347A")
     }
 }

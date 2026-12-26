@@ -2,8 +2,8 @@
 
 An honest harness documents where the wire has not been pinned yet. This
 file is that list. Every entry says what is unknown, what we have instead,
-and what would settle it. Everything here comes from captured frames on one
-strap, firmware 50.44.1.0, except for items marked as reported from
+and what would settle it. Everything here comes from captured frames on our
+own straps (a 5.0 and an MG, nearly all of it on firmware 50.44.1.0), except for items marked as reported from
 elsewhere. Those from issue #8 (app610) rest on two sources: app610's own
 MG (50.44.1.0) and digitalerdude's public WHOOP 5.0 capture (NOOP issue
 #103, firmware unknown). Each entry says whether we could check the claim
@@ -14,9 +14,10 @@ on our own captures.
 - **The real-time record's leftovers.** `RealtimeRecord` (PPG base code +
   24 AC-coupled deltas + the motion float at @75-78, identical to the
   historical record's @41 in 840 of 840 paired records) is decoded and
-  attested by capture statistics. Byte 78 is not heart rate (issue #2).
-  *Remaining:* the per-burst u16 pair at @19-20 (constant within a burst,
-  different between bursts) and the three raw bytes @79/@81/@82.
+  attested by capture statistics. Byte 78 is not heart rate (issue #2),
+  and @19-20 is the sub-second stamp, not burst state (1,461 of 1,461
+  paired records).
+  *Remaining:* the three raw bytes @79/@81/@82.
 - **The rev-21 raw record.** Settled, kept here for the evidence:
   on this strap `armRawStream()` delivers revision-21 records (not the
   revision-17 layout other clients describe), 1232 bytes: a 20-byte header,
@@ -78,6 +79,10 @@ on our own captures.
   sub-second part of the timestamp, see `HistoricalRecord.subsecond`. @21
   itself is 0 in all 56,745 of our stored records and in all 18,602 of
   digitalerdude's public capture.
+- **Bytes @10 and @32 of the historical record.** @10 is 128, 130 or 0
+  (48,291, 8,089 and 347 of 56,727 records); @32 is 0 in 90% of them and
+  mostly 128 otherwise. Exposed raw as `unknownByte10` and `unknownByte32`.
+  *Remaining:* what they mean.
 - **The undecoded tails.** These stay raw on purpose: the historical head
   byte (@21, above), the cardiac/status block (@33..40), the status words
   (@75..80), the unknown words (@59..62; @57 is the step counter, which
@@ -98,9 +103,10 @@ on our own captures.
   issue #6). Values outside 70...100 are status codes. *Remaining:* what
   each code means (they look like bit flags: 2, 4, 8, 16, 32, 128 ...).
 - **The revision-22 blob.** Marker 0x16 records have golden bytes and a
-  pinned head; the blob's stable fields are pinned (see
-  `PublishedRecord`). *Remaining:* the varying fields (a u32 counter, a
-  24-sample block, status bytes), which stay raw.
+  pinned head; so are its motion and gravity, which repeat the
+  historical record's of the same second (474 of 474). *Remaining:* the u32
+  at @0x17, the 24-sample block after it and the status bytes, which stay
+  raw.
 - **The motion unit.** `motionIntensity` reads below 0.05 on every still
   record and spikes through arm swings, so it is acceleration-like.
   *Remaining:* its unit. *Settled by:* a capture with a known motion
@@ -219,6 +225,6 @@ on our own captures.
 
 ## What the harness will never claim
 
-- It is **a** documented protocol, not **the** protocol. One strap, one
-  firmware (50.44.1.0), dozens of sessions. The sample is what it is, and
+- It is **a** documented protocol, not **the** protocol. Two straps, two
+  firmware versions, dozens of sessions. The sample is what it is, and
   the docs say so.

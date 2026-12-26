@@ -30,7 +30,7 @@ import Foundation
 /// 0xa      1     Sub-command byte
 /// 0xb-0xe  4     Head word A (u32 LE)
 /// 0xf-0x12 4     Head word B (u32 LE)
-/// 0x13-0x14 2    Head word C (u16 LE)
+/// 0x13-0x14 2    Head word C (u16 LE): the sub-second stamp
 /// --- marker 0x11 (filtered ECG, 240-byte frame) ---
 /// 0x15-0x16 2    Status word (u16 LE)
 /// 0x17-0x1f 9    Status bytes
@@ -60,21 +60,23 @@ import Foundation
 ///                word; it stays an observation.
 /// 0x17-0x1a 4    u32 LE, varies 60,399..524,287, non-monotonic. No
 ///                testimony; stays raw.
-/// 0x1b-0x4a 48   24 i16 LE samples, varying frame to frame. Possibly
-///                ECG samples; unattested.
+/// 0x1b-0x4a 48   24 i16 LE samples, varying frame to frame.
+///                Meaning open.
 /// 0x4b-0x4c 2    i16 = -32768 in every frame: a sentinel.
 /// 0x4d-0x7c 48   zero in every frame.
 /// 0x7d-0x80 4    Two u8s plus a u16: @0x7d in {0, 4, 128, 132},
 ///                @0x7e in {0, 32, 33, 96, 97, 113}, u16 @0x7f
 ///                0..33,447. Status-like; unattested.
-/// 0x81-0x84 4    f32 LE, 0.006..0.335, always positive. Unattested.
-/// 0x85-0x90 12   Three f32 LEs whose vector norm is 0.885..1.076 in
-///                all 309 frames: an accelerometer-like triple in g
-///                (@0x85 always negative, -0.901..-0.046; @0x89
-///                spans zero, -0.691..0.539; @0x8d 0.295..1.061). The
-///                axes are unnamed, so the fields stay raw.
+/// 0x81-0x84 4    f32 LE, motion intensity: identical to
+///                ``HistoricalRecord/motionIntensity`` of the same
+///                second in 474 of 474 paired records.
+/// 0x85-0x90 12   Three f32 LEs: the gravity vector x, y, z in g,
+///                identical to ``HistoricalRecord/gravity`` of the
+///                same second in 474 of 474 paired records.
 /// 0x91-0x94 4    u16 @0x91 = 176 in 297 frames, 0 in 12; u16 @0x93
-///                = 0 always. Near-constant; unattested.
+///                = 0 always. The first matches the
+///                historical record's u16 at @75 in over 90% of
+///                paired records; the rest is open.
 /// 0x95-0xa2 14   Small varying fields: @0x95 is 6 (308 frames) or 2
 ///                (1), @0x97 toggles 0/1, u24 @0x99 is 0 in most
 ///                frames and otherwise varies (e.g. 11,273,133
@@ -129,8 +131,8 @@ public struct PublishedRecord: Equatable, Sendable {
     /// record while the strap streams a second-by-second history.
     public let headWordB: UInt32
 
-    /// Head word C, u16 LE at frame offset 0x13. No analogue in the
-    /// proven heads; meaning unknown.
+    /// Head word C, u16 LE at frame offset 0x13: the sub-second stamp, see
+    /// ``subsecond``.
     public let headWordC: UInt16
 
     /// The filtered-ECG status block, nil for ``Marker/revision22``.
@@ -145,12 +147,12 @@ public struct PublishedRecord: Equatable, Sendable {
     // MARK: - Parsing
 
     /// Parses a published record (marker 0x11 or 0x16) from a frame.
-    /// The parse accepts type byte 0x2F or 0x2B and keeps it verbatim. Returns nil when the marker
-    /// is neither 0x11 nor 0x16, or the frame is too short for the
+    /// The parse accepts type byte 0x2F or 0x2B and keeps it verbatim.
+    /// Returns nil for any other type byte, when the marker is neither 0x11 nor 0x16, or the frame is too short for the
     /// marker it claims.
     public init?(frame: Frame) {
         let bytes = frame.raw
-        guard bytes.count >= 10,
+        guard bytes.count >= 10, bytes[8] == 0x2F || bytes[8] == 0x2B,
               let marker = Marker(rawValue: bytes[9]) else { return nil }
         guard bytes.count >= 21 else { return nil }           // through head word C
         self.marker = marker
@@ -176,6 +178,32 @@ public struct PublishedRecord: Equatable, Sendable {
     }
 
     // MARK: - Conveniences
+
+    /// The sub-second part of ``headWordB``, in 32,768ths of a second: the
+    /// same stamp as ``HistoricalRecord/subsecond``. Equal to the
+    /// historical record's for the same second in 474 of 474 revision-22
+    /// pairs and 2,337 of 2,349 filtered-ECG pairs.
+    public var subsecond: UInt16 { headWordC }
+
+    /// Motion intensity (f32 LE at frame offset 0x81), nil for
+    /// ``Marker/filteredEcg``. Identical to
+    /// ``HistoricalRecord/motionIntensity`` of the same second in 474 of
+    /// 474 paired records.
+    public var motionIntensity: Float? {
+        guard marker == .revision22 else { return nil }
+        return Float(bitPattern: Frame.le32(blob, 0x81 - 0x15))
+    }
+
+    /// The gravity vector (three f32 LE at frame offset 0x85), nil for
+    /// ``Marker/filteredEcg``. Identical to ``HistoricalRecord/gravity`` of
+    /// the same second in 474 of 474 paired records.
+    public var gravity: HistoricalRecord.Gravity? {
+        guard marker == .revision22 else { return nil }
+        return HistoricalRecord.Gravity(
+            x: Float(bitPattern: Frame.le32(blob, 0x85 - 0x15)),
+            y: Float(bitPattern: Frame.le32(blob, 0x89 - 0x15)),
+            z: Float(bitPattern: Frame.le32(blob, 0x8d - 0x15)))
+    }
 
     /// The 100 filtered-ECG samples as i16 LE, nil for
     /// ``Marker/revision22``. Attested shape: 200 bytes at @0x22 in

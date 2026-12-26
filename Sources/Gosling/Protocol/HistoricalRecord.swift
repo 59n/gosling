@@ -13,26 +13,30 @@ import Foundation
 ///
 /// # What is NOT here
 ///
-/// The bytes with no attested meaning: the head byte @21 (constant 0 in
-/// every captured record), the cardiac/status block (@33..40), the three
-/// status words (@75..80), the marker-and-optical tail (@104..119) and
-/// the unknown words (@59..62). They ship raw as ``undecodedTail`` plus
-/// the named raw words below, so nothing is hidden and nothing is
-/// invented. See UNKNOWNS.md.
+/// Bytes whose meaning is open or only partly known: @10, the head byte
+/// @21 (constant 0 in every captured record), @32, the cardiac/status
+/// block (@33..40), the unknown words (@59..62), the status words
+/// (@75..80; what is known of @75 and @79 is in `Protocol.md`) and the
+/// marker-and-optical tail (@104..119). They ship raw as
+/// ``undecodedTail`` plus the named raw fields below. Bytes @64..68 are 0
+/// in all 56,727 records checked and are not exposed. See UNKNOWNS.md.
 public struct HistoricalRecord: Equatable, Sendable {
     // MARK: - Nested types
 
     /// The motion class the strap assigned to this second.
     ///
-    /// Attested: the Dec 14 captures carry only 0 (4,825 records) and 1
-    /// (60 walk records). `running` (2) is assumed from the pattern and
-    /// never observed in our captures.
+    /// Attested across all our captures: 0 in 52,390 records, 1 in 3,816
+    /// and 2 in 521. From one second to the next the step counter rises by
+    /// 0.02, 1.64 and 2.56 on average for the three classes, and the median
+    /// ``motionIntensity`` is 0.008, 0.197 and 0.406.
     public enum Activity: UInt8, Equatable, Sendable {
-        /// Not moving.
+        /// Not walking or running. Whether 0 means still or just
+        /// unclassified is open: some of these seconds show high motion.
         case still = 0
         /// Walking.
         case walking = 1
-        /// Running. Assumed, never captured.
+        /// Running, going by its step rate (see above); no capture has a
+        /// labelled run yet.
         case running = 2
     }
 
@@ -273,6 +277,14 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// pins them.
     public let unknownWord59: UInt16
 
+    /// The byte at frame offset 10, raw: 128, 130 or 0 in our captures
+    /// (48,291, 8,089 and 347 of 56,727 records). Meaning open.
+    public let unknownByte10: UInt8
+
+    /// The byte at frame offset 32, raw, just past the R-R slots: 0 in 90%
+    /// of our 56,727 records, otherwise mostly 128. Meaning open.
+    public let unknownByte32: UInt8
+
     /// Cardiac flags byte (frame offset 33), raw. No capture value has been tied to a meaning yet.
     /// One measured regularity: its low bit tracks motion. On the Dec 15
     /// overnight wear, records with the bit clear average 0.01 motion
@@ -411,8 +423,8 @@ public struct HistoricalRecord: Equatable, Sendable {
 
     // MARK: - The rest, raw
 
-    /// Every byte of this record with no attested meaning, in frame
-    /// order: the head byte (@21, constant 0 in every captured record),
+    /// The bytes of this record with no settled meaning, in frame order,
+    /// apart from ``unknownByte10`` and ``unknownByte32``: the head byte (@21, constant 0 in every captured record),
     /// the cardiac/status block (@33..40), the three status words
     /// (@75..80), the SpO2 byte (@82), the step counter and unknown
     /// words (@57..62), and the whole tail (@83..119: zero padding, the
@@ -465,6 +477,8 @@ public struct HistoricalRecord: Equatable, Sendable {
 
         self.stepCounter = Frame.le16(bytes, 57)
         self.unknownWord59 = Frame.le16(bytes, 59)
+        self.unknownByte10 = bytes[10]
+        self.unknownByte32 = bytes[32]
         self.cardiacFlags = bytes[33]
         self.hrQualityFlags = bytes[36]
         self.heartRateAlt = bytes[37]

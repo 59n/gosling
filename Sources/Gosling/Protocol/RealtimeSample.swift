@@ -15,7 +15,7 @@
 ///
 /// ```
 /// +0   4  timestamp   u32 LE (unix seconds)
-/// +4   2  subseconds  u16 LE (centiseconds)
+/// +4   2  subseconds  u16 LE (32,768ths of a second)
 /// +6   1  heart_rate  u8  (bpm)
 /// +7   1  rr_count    u8  (usually 0 on the realtime stream)
 /// +8   N  rr[]        u16 LE each, in ms
@@ -34,6 +34,12 @@ public struct RealtimeSample: Equatable, Sendable {
     /// realtime stream reports rr_count = 0 and the R-R comes from elsewhere).
     public let rrMillis: [Int]
 
+    /// The sub-second part of the timestamp, in 32,768ths of a second: the
+    /// same stamp as ``HistoricalRecord/subsecond``. All 49 captured
+    /// samples sit on its hundredths grid, and all read above 99, so it is
+    /// not a count of centiseconds.
+    public let subsecond: UInt16
+
     /// The params bytes exactly as they arrived, for dumps and re-parsing.
     public let params: [UInt8]
 
@@ -48,6 +54,7 @@ public struct RealtimeSample: Equatable, Sendable {
         let params = frame.params
         self.params = params
         guard params.count >= 7 else { return nil }
+        self.subsecond = Frame.le16(params, 3)
         let hr = Int(params[5])
         self.heartRate = (30...220).contains(hr) ? hr : nil
         let rrCount = Int(params[6])

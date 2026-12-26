@@ -11,7 +11,7 @@ A Swift package (library product `Gosling`, iOS 16+ / macOS 13+) that speaks
 the WHOOP 5.0 / MG strap's Bluetooth protocol: scanning, the hello
 handshake, live heart rate, the raw waveform stream, the historical
 offload and buzz/alarm. Every constant carries the measurement behind it.
-v0.3.6.
+v0.3.7.
 
 ## Read order
 
@@ -60,9 +60,10 @@ need.
 - **Frames ride ANY of four notify characteristics.** Channel is not
   predictable per frame type; gosling subscribes to all four and parses
   what arrives. Don't route by channel.
-- **Live HR is NOT on the fd4b channels.** The running bpm rides the
-  standard Bluetooth Heart Rate service (0x2A37) via `onHeartRate`. The
-  fd4b sensor channel carries historical 0x2F packets only.
+- **Live HR has two sources.** The standard Bluetooth Heart Rate service
+  (0x2A37) gives it via `onHeartRate` with nothing to arm. After
+  `armRealtimeHR()` the strap also pushes it as type-0x28 frames on the
+  fd4b channels (`RealtimeSample`), which costs strap battery.
 - **Arm order matters.** `armRawStream` sends five writes in a
   hardware-verified order (81 first, IMU selector 106 second). Don't
   reorder, and never add a write that outlives the stream (the wrist

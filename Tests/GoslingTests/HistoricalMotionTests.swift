@@ -25,6 +25,15 @@ final class HistoricalMotionTests: XCTestCase {
         XCTAssertEqual(record.motionIntensity, 4.2612, accuracy: 0.0001)
     }
 
+    func testBytes10And32AreExposedRaw() throws {
+        var payload = HistoricalTestBytes.payload()
+        payload[10 - 8] = 130
+        payload[32 - 8] = 128
+        let record = try record(payload)
+        XCTAssertEqual(record.unknownByte10, 130)
+        XCTAssertEqual(record.unknownByte32, 128)
+    }
+
     func testActivityClassifiesStillWalkingRunning() throws {
         XCTAssertEqual(try record(HistoricalTestBytes.payload(activity: 0)).activity, .still)
         XCTAssertEqual(try record(HistoricalTestBytes.payload(activity: 1)).activity, .walking)

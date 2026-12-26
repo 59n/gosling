@@ -26,15 +26,13 @@ import Foundation
 ///
 /// Each shape is its own type with its own doc comment carrying the
 /// attestation (capture statistics, golden bytes). This enum is the wire-level facade: ``Frame/dataPacket``
-/// returns it, and the common head (record index, unix second, the HR
-/// byte both shapes carry) is reachable without switching.
+/// returns it, and the common head (record index, unix second) is reachable without switching.
 ///
 /// # A note on offset 27 of the real-time record
 ///
 /// Offset 27 of the 88-byte record is not a direct BPM byte. On this
-/// strap that byte is the low half of the first PPG delta (it equals the
-/// real HR byte at @78 in 4 of 360 records, and the 24 LE-i16 deltas
-/// starting at @27 reconstruct a smooth pulse waveform). The real-time
+/// strap that byte is the low half of the first PPG delta: the 24 LE-i16 deltas
+/// starting at @27 reconstruct a smooth pulse waveform. The real-time
 /// shape is a waveform record; see ``RealtimeRecord``.
 public enum DataPacket: Equatable, Sendable {
     /// The 124-byte historical record: the per-second diary entry.

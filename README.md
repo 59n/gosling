@@ -20,7 +20,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.6. Everything below exists and has tests.
+Version 0.3.7. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -34,7 +34,8 @@ Version 0.3.6. Everything below exists and has tests.
   Gosling doesn't schedule syncs: it pulls history when you call `strap.syncHistory()`. Call it when your app
   opens and on a timer while connected. The strap records every second, so each call has something new.
 - **Live heart rate.** `RealtimeSample` reads the strap's BPM pushes. `Strap.armRawStream()` turns on the
-  raw IMU and ECG stream. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
+  raw sensor stream. Our straps send motion there (revision 21); `RealtimeRawSample` hands those records over
+  raw in `params`, with their layout in the protocol page. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
 - **Live steps.** `Strap.toggleLiveSteps(on:)` turns on the step stream on firmware 50.44, and
   `LiveStepsSample` reads its once-a-second packets. Reportedly it switches itself off after about 12 hours, so switch it on again every few hours.
 - **Strap model and ECG (MG only).** `strap.deviceInfo` reads the model from the standard Device
@@ -51,12 +52,12 @@ Version 0.3.6. Everything below exists and has tests.
   MTU 247 and the strap's three sleep states.
 - **`EventPacket`** reads the strap's own pushes: errors, battery level, on and off the wrist, and the
   10-minute data tick, among others. The codes are documented in `Event.swift`.
-- **`DataPacket`** is one second of wear in one of two shapes: `HistoricalRecord`, the 124-byte record with
-  heart rate, RR intervals, motion, temperatures and sleep state, or `RealtimeRecord`, the rarer 88-byte
-  24 Hz optical burst.
+- **`DataPacket`** is one stored record in one of four shapes: `HistoricalRecord`, the 124-byte record with
+  heart rate, RR intervals, motion, temperatures and sleep state, `RealtimeRecord`, the rarer 88-byte
+  24 Hz optical burst, `PublishedRecord` (filtered ECG and revision 22) and `RawEcgRecord`.
 - **`Frame` and `FrameAccumulator`** do the wire format: both checksums, routing and the 4-byte alignment
-  the strap insists on. The accumulator puts split notifications back together (a raw ECG frame is about
-  1,244 bytes, far past the 247-byte MTU).
+  the strap insists on. The accumulator puts split notifications back together (a raw ECG frame is 1,584
+  bytes, far past the 247-byte MTU).
 - **`Fixture` and `Simulator`** replay recorded sessions the way a live strap would, including the
   30-second pause after a reboot, with no Bluetooth involved. Fixtures cover a hello, a link drop and
   reconnect, a locked strap's hello, live steps, newer record types, and synthetic overnight and ECG data.
@@ -70,8 +71,9 @@ Version 0.3.6. Everything below exists and has tests.
 
 ## Compatibility
 
-- **Tested on two straps and three firmware versions**: a WHOOP 5.0 and an MG, on 50.42, 50.43.1 and 50.44.1.0.
-  They all use the same wire format, and nothing in Gosling depends on the firmware version.
+- **Tested on two straps and two firmware versions**: a WHOOP 5.0 and an MG, on 50.43.2 and 50.44.1.0.
+  Both use the same wire format. Live steps need firmware 50.44 or newer; nothing else is known to depend on
+  the version.
 - **Whether a strap is locked depends on its firmware, not on Gosling.** A strap on firmware without the lock
   works out of the box. A locked strap answers the hello and then refuses history and live streams. Gosling
   doesn't unlock straps or change firmware. The lock state is in `Hello.lock`, so your app can tell the wearer.
@@ -153,8 +155,8 @@ firmware 50.44 and newer.
 
 ## What's next
 
-The open questions all need a strap: a revision-20 optical record from a night's sleep, an 88-byte real-time frame in the wild, and an ECG capture with good skin
-contact. Each one closes an entry in [UNKNOWNS.md](UNKNOWNS.md).
+The open questions all need a strap: a revision-20 optical record from a night's sleep and an ECG capture with
+good skin contact. Each one closes an entry in [UNKNOWNS.md](UNKNOWNS.md).
 
 Not planned: WHOOP 4.0 support, health scoring (that's your app's job) and running off the main thread (hop
 yourself).

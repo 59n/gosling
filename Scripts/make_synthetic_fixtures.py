@@ -381,14 +381,17 @@ def synthetic_ecg():
 
     # The hello reply, byte-shaped like the capture's: echoed seq,
     # result success, then the strap's identity block (firmware u32,
-    # uptime, serial ASCII, MAC ASCII, build tail).
+    # uptime, serial, version hash, signature, build tail).
     serial = b"0000000000"
-    mac = b"2ae1cf7e8609b7cbe4ab5db9fed4bc2af72f5bd1ce0d4f5b7092c7"
+    # The firmware's version hash, then the strap signature. The signature
+    # is unique to one strap, so it is zeroed like the serial.
+    version_hash = b"2ae1cf7e8609b7cbe4ab5db9"
+    signature = b"0" * 30
     reply_params = (
         [0x00, 0x01]                                     # echoed seq, success
         + [0x03, 0xBC, 0x01, 0x00, 0x00, 0x00,
            0x37, 0xA1, 0x20, 0x6B, 0xEB, 0x11, 0x00, 0x00]  # firmware/uptime block
-        + list(serial) + [0x00] + list(mac)
+        + list(serial) + [0x00] + list(version_hash + signature)
         + [0x0D] + [0x00] * 11
         + [0x32, 0x2C, 0x01] + [0x00] * 4
         + [0x0C] + [0x00] * 3 + [0x01] + [0x00] * 8

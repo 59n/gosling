@@ -148,7 +148,8 @@ extension Strap {
     ///   about 12 hours. Not yet measured here; switch it on again every
     ///   few hours if you need it all day.
     /// - **Reply result bytes.** Live test saw result 1 for "on" and
-    ///   2 for "off" (the console also logs "Live Steps Data On" /
+    ///   2 for "off", although 2 means "not yet" in other replies, so do
+    ///   not wait for a 1 after switching off (the console also logs "Live Steps Data On" /
     ///   "Live Steps Data Off"). Any other payload value, or an empty
     ///   payload, fails.
     ///

@@ -53,13 +53,13 @@ public struct Frame: Equatable, Sendable {
         /// A sensor data packet, pushed in bursts during a historical sync
         /// (0x2F: ~50 packets per burst on the data channel).
         case data = 0x2F
-        /// A live sensor sample (0x28, REALTIME_DATA): timestamp, subseconds, heart rate, R-R count and
+        /// A live sensor sample (0x28, REALTIME_DATA): timestamp, sub-second stamp, heart rate, R-R count and
         /// up to N R-R intervals. The strap pushes these while realtime HR is
         /// armed. This is where live BPM actually lives on 5/MG; the drain's
         /// 0x2F packets are history only.
         case realtimeData = 0x28
-        /// A live RAW sensor sample (0x2B, "REALTIME_RAW_DATA"): the IMU flood,
-        /// which also carries a heart-rate byte at a variant offset.
+        /// A live RAW sensor sample (0x2B, "REALTIME_RAW_DATA"): the IMU flood
+        /// on our straps (revision 21). See ``RealtimeRawSample``.
         case realtimeRawData = 0x2B
         /// A live step sample (0x29, new in fw 50.44): the IMU's pedometer
         /// count rebroadcast at 1 Hz while ``Strap/toggleLiveSteps(on:)``
@@ -243,14 +243,6 @@ public struct Frame: Equatable, Sendable {
 
     static func le32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
         UInt32(le16(bytes, offset)) | UInt32(le16(bytes, offset + 2)) << 16
-    }
-
-    /// A big-endian u32. The sensor record's gyro and accelerometer
-    /// floats are big-endian; everything else on the wire is
-    /// little-endian.
-    static func be32(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
-        UInt32(bytes[offset]) << 24 | UInt32(bytes[offset + 1]) << 16
-            | UInt32(bytes[offset + 2]) << 8 | UInt32(bytes[offset + 3])
     }
 
     static func le16Bytes(_ value: UInt16) -> [UInt8] { [UInt8(value & 0xFF), UInt8(value >> 8)] }

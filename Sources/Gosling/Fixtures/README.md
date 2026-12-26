@@ -1,7 +1,7 @@
 # Fixtures
 
-Golden captures: recorded BLE sessions, byte for byte, shipped with the
-package so anyone can build and test against them without owning a strap.
+Golden captures: recorded BLE sessions, shipped with the package
+so anyone can build and test against them without owning a strap.
 
 ## The JSON schema
 
@@ -43,8 +43,10 @@ One JSON file per session:
     have no frames).
   - `cmd`: the command byte as seen in the log (`"0x91"`). Null when the
     line carried no command.
-  - `frame`: the raw bytes, space-separated hex, exactly as the strap
-    sent them. This is the golden part: tests assert every frame decodes
+  - `frame`: the raw bytes, space-separated hex, as the strap sent
+    them, except that hello replies have the serial and the strap signature
+    zeroed and their CRC32 redone (both identify one strap; do the same for
+    any new fixture). This is the golden part: tests assert every frame decodes
     with both CRCs intact. Null on console events.
   - `text`: the console's words, for console events. Null otherwise.
   - `note`: what the session tool (or the person running it) said about the
@@ -58,7 +60,7 @@ One JSON file per session:
 | `hello-session-20261213.json` | The hello handshake: client hello, the PENDING-then-SUCCESS reply pair, the advertising-name request. UNLOCKED, fw 50.44.1.0, battery 74.4%. |
 | `link-drop-reconnect.json` | The strap walking away (rebooting), coming back, the client reconnecting, and a hello answering LOCKED. |
 | `locked-hello.json` | A hello from a LOCKED strap: it answers the hello and refuses history and live streams. |
-| `live-steps-20261215.json` | Live step-count samples from a day on the wrist. |
+| `live-steps-20261215.json` | Live step-count packets from a 90-second test on the wrist. |
 | `r22-records-20261215.json` | A history sync carrying revision-22 records (marker 0x16): the first three of a 309-frame drain. |
 | `synthetic-historical-record.json` | Synthetic twin of the Dec 14 night capture: a two-RR night record (HR 58) and a no-beat off-wrist record. |
 | `synthetic-realtime-ppg.json` | Synthetic twin of the Dec 14 night optical bursts: full 24-sample PPG bursts from two different bursts, showing the per-burst-constant raw pair differs between them. |

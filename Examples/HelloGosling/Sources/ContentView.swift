@@ -156,7 +156,7 @@ struct ContentView: View {
         if let raw = frame.realtimeRawSample {
             rawRecords += 1
             if rawRecords == 1 {
-                add("first raw record: rev \(raw.revision), HR \(raw.liveHR.map(String.init) ?? "–"), \(raw.samples.count) samples")
+                add("first raw record: rev \(raw.revision), \(raw.params.count) bytes")
             }
             return
         }

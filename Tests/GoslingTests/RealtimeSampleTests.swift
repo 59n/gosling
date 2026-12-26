@@ -35,6 +35,7 @@ final class RealtimeSampleTests: XCTestCase {
         XCTAssertEqual(frame.kind, .realtimeData)
         let sample = try XCTUnwrap(frame.realtimeSample)
         XCTAssertEqual(sample.heartRate, 72)
+        XCTAssertEqual(sample.subsecond, 0x0539)
         XCTAssertTrue(sample.rrMillis.isEmpty)
     }
 

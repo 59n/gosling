@@ -29,9 +29,9 @@ import Foundation
 /// 9        1     Marker = 0x1a
 /// 11-14    4     Record index (u32 LE, monotonic lifetime counter)
 /// 15-18    4     Unix seconds (u32 LE)
-/// 19-20    2     Raw u16 pair, constant per burst (meaning unpinned)
+/// 19-20    2     Sub-second stamp (u16 LE, 32,768ths of a second)
 /// 21-22    2     Burst index (u16 LE, per-burst counter)
-/// 23-26    4     PPG base code (u32 LE, absolute optical ADC code)
+/// 23-26    4     PPG base code (i32 LE, absolute optical ADC code)
 /// 27-74    48    24 PPG deltas (i16 LE); absolute sample i+1 = base + running sum
 /// 75-78    4     Motion intensity (Float32 LE, same as the historical record's @41)
 /// 79       1     Raw byte (unpinned)
@@ -54,18 +54,27 @@ public struct RealtimeRecord: Equatable, Sendable {
     /// When this burst happened: unix seconds, u32 LE at frame offset 15.
     public let unixTime: UInt32
 
+    /// The sub-second part of ``unixTime``, in 32,768ths of a second, at
+    /// frame offsets 19-20. Equal to ``HistoricalRecord/subsecond`` of the
+    /// same second in 1,461 of 1,461 paired records. It holds still from
+    /// one second to the next, which first made it look like burst state.
+    public let subsecond: UInt16
+
     /// The burst's index: u16 LE at frame offset 21. A per-burst counter,
     /// NOT an optical channel id (values above 26 occur). Attested as raw:
     /// constant within a burst in the Dec 14 captures.
     public let burstIndex: UInt16
 
-    /// The absolute optical ADC code the deltas are measured from: u32 LE
-    /// at frame offset 23, a 20-bit code in practice. Attested by the
+    /// The absolute optical ADC code the deltas are measured from: a
+    /// signed i32 LE at frame offset 23, a 20-bit code in practice. It can
+    /// drop below zero (30 of 1,487 records, down to -67,055): read as
+    /// signed, the waveform runs on from the second before within 151
+    /// counts in 29 of those 30. Attested by the
     /// waveform: the captured frame's base (378,307) is a valid
     /// absolute reading while all 24 deltas are negative, which no
     /// absolute optical reading can be. PPG has no absolute unit (it is
     /// an AC-coupled ADC count), so this ships unscaled.
-    public let ppgBaseCode: UInt32
+    public let ppgBaseCode: Int32
 
     /// The 24 PPG sample deltas, i16 LE each, frame offsets 27..74.
     /// Absolute sample i+1 = ``ppgBaseCode`` + the running sum of the
@@ -86,8 +95,8 @@ public struct RealtimeRecord: Equatable, Sendable {
 
     // MARK: - The rest, raw
 
-    /// The bytes with no attested meaning, in frame order: the u16 pair
-    /// at @19-20 (constant per burst, meaning unpinned), and the raw
+    /// The bytes with no attested meaning, in frame order: ``subsecond`` as
+    /// it arrived (@19-20, kept so stored tails keep their shape), and the raw
     /// bytes at @79, @81 and @82. Bytes 75-78 are ``motionIntensity``
     /// and are decoded, not shipped raw.
     public let undecodedTail: [UInt8]
@@ -105,7 +114,8 @@ public struct RealtimeRecord: Equatable, Sendable {
 
         guard bytes.count >= 88 else { return nil }
         self.burstIndex = Frame.le16(bytes, 21)
-        self.ppgBaseCode = Frame.le32(bytes, 23)
+        self.subsecond = Frame.le16(bytes, 19)
+        self.ppgBaseCode = Int32(bitPattern: Frame.le32(bytes, 23))
         var deltas: [Int16] = []
         for off in stride(from: 27, to: 75, by: 2) {
             deltas.append(Int16(bitPattern: Frame.le16(bytes, off)))
@@ -114,7 +124,7 @@ public struct RealtimeRecord: Equatable, Sendable {
         self.motionIntensity = Float(bitPattern: Frame.le32(bytes, 75))
 
         var tail: [UInt8] = []
-        tail += Array(bytes[19..<21])     // per-burst-constant u16 pair
+        tail += Array(bytes[19..<21])     // sub-second stamp, kept for shape
         tail += [bytes[79], bytes[81], bytes[82]]
         self.undecodedTail = tail
     }

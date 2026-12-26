@@ -146,8 +146,9 @@ public struct RawEcgRecord: Equatable, Sendable {
     // MARK: - Parsing
 
     /// Parses a raw-ECG record (marker 0x10) from a reassembled frame.
-    /// Returns nil when the marker is not 0x10 or the frame is too
-    /// short: the full shape needs 1584 bytes (0x630).
+    /// Returns nil when the marker is not 0x10 or the frame ends before the
+    /// sample count (0x22 bytes). The full shape is 1584 bytes (0x630); a
+    /// shorter frame gives the samples it holds and an empty tail.
     public init?(frame: Frame) {
         let bytes = frame.raw
         guard bytes.count >= 10, bytes[8] == 0x2F, bytes[9] == 0x10 else {

@@ -6,11 +6,6 @@
 // need, delete the ones you do. It has no SwiftUI and no app dependencies,
 // so it also compiles as documentation.
 //
-// The worked version in the wild: the author's own app, whose
-// GoslingStrapSource folds a Strap into the app's shared LiveState the
-// same way (hello -> identity, data packets -> persisted samples, frames
-// -> a tally + first-of-kind log line).
-//
 // Why an adapter object and not callbacks in the view:
 //
 //   • The view model stays dumb: it reads `state` and renders. All the

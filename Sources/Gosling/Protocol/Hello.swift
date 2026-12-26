@@ -22,11 +22,13 @@ public struct Hello: Equatable, Sendable {
     public let charging: Bool
 
     /// The firmware version hash, as hex text. Changes with every firmware
-    /// revision, so two straps on the same version can still have
-    /// different hashes.
+    /// revision; two straps on the same firmware reported the same hash
+    /// (50.43.2 and 50.44.1, one 5.0 and one MG).
     public let versionHashHex: String?
 
     /// The strap signature, as hex text: a per-strap identity value.
+    /// It stays the same across firmware updates, so treat it like the
+    /// serial: private to the wearer. The bundled fixtures carry zeros.
     public let strapSignatureHex: String?
 
     /// The lock state, when the reply carried one (revision 3 replies with a

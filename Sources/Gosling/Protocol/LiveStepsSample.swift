@@ -14,11 +14,11 @@ import Foundation
 ///
 /// # Live test (2026-12-15, test strap on-wrist)
 ///
-/// `0xA0 01` → result byte 1, console logs "Live Steps Data On". Then
+/// `0xA0 01` → reply result 1, console logs "Live Steps Data On". Then
 /// 36-byte 0x29 packets arrived on the data characteristic at **exactly
 /// 1 Hz** (90 packets in 90 s), packet counter climbing 0..89. The step
 /// count at @20 **moved** (8 → 27 while the wearer walked). `0xA0 00` →
-/// result byte 2, stream stopped within a second. The golden fixture
+/// reply result 2, stream stopped within a second. The golden fixture
 /// `live-steps-20261215` carries the real frames.
 ///
 /// # Wire layout (frame offsets; verified against the capture above)
@@ -28,8 +28,7 @@ import Foundation
 /// 9        1     Sender sequence (0x01 on every captured packet)
 /// 10-13    4     Packet counter   (u32 LE; measured 0..89 over 90 s)
 /// 14-17    4     Unix seconds     (u32 LE)
-/// 18-19    2     Raw u16          (constant 18350 in all 90 packets;
-///                                  meaning unpinned -> undecodedTail)
+/// 18-19    2     Sub-second stamp (u16 LE, 32,768ths of a second)
 /// 20-21    2     Step count       (u16 LE; measured 8 -> 27 walking)
 /// 22       1     Status           (0x01 in all 90 packets; meaning open)
 /// 23-31    9     Zero padding
@@ -56,6 +55,13 @@ public struct LiveStepsSample: Equatable, Sendable {
     /// 14. Measured 1797335770 onward, one per second.
     public let unixTime: UInt32
 
+    /// The sub-second part of ``unixTime``, in 32,768ths of a second, at
+    /// frame offsets 18-19: the same stamp as ``HistoricalRecord/subsecond``.
+    /// It holds still within a session (18350, or 0.56 s, in the 90-packet
+    /// test) and differs between sessions; all 323 captured packets sit on
+    /// the stamp's hundredths grid.
+    public let subsecond: UInt16
+
     /// The step count: u16 LE at frame offset 20, a running total
     /// rebroadcast at 1 Hz. Measured moving
     /// 8 → 27 while the wearer walked (2026-12-15), so it is a real
@@ -68,9 +74,8 @@ public struct LiveStepsSample: Equatable, Sendable {
 
     // MARK: - The rest, raw
 
-    /// The bytes with no attested meaning, in frame order: the u16 at
-    /// @18-19 (constant 18350 across the capture, meaning unpinned) and
-    /// the 9 zero-padding bytes at @23..31.
+    /// The bytes with no attested meaning, in frame order: ``subsecond`` as
+    /// it arrived (@18-19, kept so stored tails keep their shape) and the 9 zero-padding bytes at @23..31.
     public let undecodedTail: [UInt8]
 
     // MARK: - Parsing
@@ -83,10 +88,11 @@ public struct LiveStepsSample: Equatable, Sendable {
         guard bytes.count >= 23 else { return nil }
         self.packetCounter = Frame.le32(bytes, 10)
         self.unixTime = Frame.le32(bytes, 14)
+        self.subsecond = Frame.le16(bytes, 18)
         self.stepCount = Frame.le16(bytes, 20)
         self.status = bytes[22]
 
-        var tail: [UInt8] = [bytes[18], bytes[19]]   // unpinned u16
+        var tail: [UInt8] = [bytes[18], bytes[19]]   // sub-second stamp, kept for shape
         if bytes.count > 23 {
             tail += Array(bytes[23..<(bytes.count - 4)])  // zero padding
         }

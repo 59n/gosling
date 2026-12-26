@@ -135,9 +135,10 @@ extension Strap {
     /// Send this only when the link is up; a dropped write is simply lost, and the app
     /// should re-arm on the next connect. One captured wake chain exists on an MG; the
     /// behavior has not been shown to repeat, so keep a backup alarm for anything critical.
-    @discardableResult
     ///
     /// `buzz` picks how it buzzes (``AlarmBuzz``); the default is the captured wake.
+    /// `date` defaults to now, so always pass the wake time.
+    @discardableResult
     public func armAlarm(at date: Date = Date(), alarmId: UInt8 = 1, buzz: AlarmBuzz = .standard) -> UInt8? {
         send(command: AlarmOpcode.arm,
              params: AlarmEncoder.armPayload(wakeEpochMs: Int64((date.timeIntervalSince1970 * 1000).rounded()),

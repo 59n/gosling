@@ -40,7 +40,7 @@
 /// 10      1   header secondary
 /// 11-14   4   sequence, u32 LE
 /// 15-18   4   strap seconds, u32 LE (unix seconds, the strap's own clock)
-/// 19-20   2   subseconds, u16 LE (centiseconds)
+/// 19-20   2   sub-second stamp, u16 LE (32,768ths of a second)
 /// 21      1   signal quality
 /// 22      1   flags
 /// 23      1   arrhythmia check result
@@ -65,6 +65,11 @@ public struct RealtimeRawSample: Equatable, Sendable {
     /// When this record happened, per the strap's clock: unix seconds.
     public let strapSeconds: UInt32
 
+    /// The sub-second part of ``strapSeconds``, in 32,768ths of a second:
+    /// the same stamp as ``HistoricalRecord/subsecond``, on the same
+    /// hundredths grid in all 216 live revision-21 records.
+    public let subsecond: UInt16
+
     /// Average heart rate in bpm, when the byte is in a plausible range
     /// (30-220). Nil otherwise (0 = "no reading yet" while the sensor warms).
     /// Revision 17 only; nil for other revisions.
@@ -88,7 +93,9 @@ public struct RealtimeRawSample: Equatable, Sendable {
     /// The record's i16-LE sample series, signed two's complement. Zero
     /// samples are returned as zeros and never trimmed: a trailing run of
     /// zeros is evidence about the record, not padding to tidy away.
-    /// Revision 17 only; empty for other revisions.
+    /// Revision 17 only; empty for other revisions, including the
+    /// revision-21 motion records our straps send. Store ``params`` for
+    /// those; `Protocol.md` has their layout.
     public let samples: [Int16]
 
     /// The frame's payload bytes exactly as they arrived (everything from
@@ -109,6 +116,7 @@ public struct RealtimeRawSample: Equatable, Sendable {
         self.revision = inner[1]
         self.sequence = Frame.le32(inner, 3)
         self.strapSeconds = Frame.le32(inner, 7)
+        self.subsecond = Frame.le16(inner, 11)
         self.signalQualityRaw = inner[13]
         // The ECG fields below are decoded only on revision 17, the one
         // attested layout. On other revisions (e.g. the rev-21 IMU records)

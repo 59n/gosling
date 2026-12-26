@@ -35,6 +35,7 @@ final class LiveStepsTests: XCTestCase {
         XCTAssertEqual(sample?.unixTime, 1797335770)
         XCTAssertEqual(sample?.stepCount, 8, "the wearer's step count at stream start")
         XCTAssertEqual(sample?.status, 0x01, "0x01 in all 90 captured packets")
+        XCTAssertEqual(sample?.subsecond, 18350, "0.56 s in 32,768ths")
         XCTAssertEqual(sample?.date, Date(timeIntervalSince1970: 1797335770))
     }
 
@@ -45,9 +46,9 @@ final class LiveStepsTests: XCTestCase {
                        "the count is REAL: 8 at start, 15 while walking, 27 later")
     }
 
-    func testUnpinnedBytesRideInUndecodedTail() throws {
+    func testSubsecondAndPaddingStayInUndecodedTail() throws {
         let sample = try XCTUnwrap(frame(firstPacketHex)?.liveStepsSample)
-        // @18-19 is the constant 18350 u16 (meaning unpinned), then the
+        // @18-19 is the sub-second stamp (kept here for shape), then the
         // 9 zero-padding bytes. Little-endian: ae 47 = 0x47ae = 18350.
         XCTAssertEqual(sample.undecodedTail.first, 0xae)
         XCTAssertEqual(sample.undecodedTail.dropFirst().first, 0x47)

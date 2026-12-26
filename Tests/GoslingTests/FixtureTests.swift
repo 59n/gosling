@@ -32,6 +32,24 @@ final class FixtureTests: XCTestCase {
         XCTAssertEqual(fixture.strap?.locked, false)
     }
 
+    /// The serial and the strap signature both identify one strap, so no
+    /// shipped hello may carry a real one.
+    func testNoBundledHelloIdentifiesAStrap() throws {
+        var checked = 0
+        for name in allFixtures {
+            guard let fixture = try? Fixture.bundled(name) else { continue }
+            for frame in fixture.events.compactMap(\.parsedFrame) {
+                let raw = frame.raw
+                guard raw.count >= 128, raw[8] == 0x24, raw[10] == 0x91, raw[12] == 1 else { continue }
+                let blank: Set<UInt8> = [0x00, 0x30]   // NUL or ASCII "0"
+                XCTAssertTrue(blank.isSuperset(of: raw[27..<38]), "\(name): serial is not zeroed")
+                XCTAssertTrue(blank.isSuperset(of: raw[62..<92]), "\(name): strap signature is not zeroed")
+                checked += 1
+            }
+        }
+        XCTAssertEqual(checked, 4, "every fixture with a full hello reply")
+    }
+
     /// Every frame event in every bundled fixture must decode: SOF,
     /// routing, both CRCs. A fixture with a bad frame is a broken promise.
     func testEveryEventInEveryFixtureParsesAsFrame() throws {

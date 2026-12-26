@@ -78,9 +78,9 @@ import Foundation
     /// profile (0x2A37): the bpm, plus any R-R intervals in milliseconds
     /// (empty when the sample carried none).
     ///
-    /// This is where live HR actually comes from. The fd4b channels carry
-    /// history, events and console text; the running bpm rides the standard
-    /// Bluetooth Heart Rate service next to them, unbonded and at ~1 Hz.
+    /// This source needs nothing armed: the strap sends it over the standard
+    /// Bluetooth Heart Rate service, unbonded and at ~1 Hz. The other live
+    /// source is ``RealtimeSample``, after ``armRealtimeHR()``.
     public var onHeartRate: ((Int, [Int]) -> Void)?
 
     /// Called once per Device Information field as the DIS reads land:

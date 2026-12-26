@@ -4,7 +4,7 @@ The 5.0 and MG strap protocol, as Gosling speaks it.
 
 Everything Gosling knows about the wire, in one place: the Bluetooth services, the frame format, every
 command Gosling sends, every packet the strap sends back, and how a history sync runs. Each fact here was
-measured on our own straps (a 5.0 and an MG, firmware 50.42, 50.43.1 and 50.44.1.0) and is pinned by a
+measured on our own straps (a 5.0 and an MG, firmware 50.43.2 and 50.44.1.0) and is pinned by a
 test or a fixture in this repo. What is still unknown is in [UNKNOWNS.md](https://github.com/59n/gosling/blob/main/UNKNOWNS.md); the
 Swift types built on top of it are documented on their own pages here.
 
@@ -101,7 +101,7 @@ sequence number and treat result `0x02` as "not yet", not as an answer.
 | `0x0B` (11) | GET_CLOCK | none | `setClock(to:)` reads back |
 | `0x03` (3) | TOGGLE_REALTIME_HR | `01` on, `00` off | `armRealtimeHR()`, `disarmRealtimeHR()` |
 | `0xA0` (160) | TOGGLE_REALTIME_STEPS | `01` on, `00` off | `toggleLiveSteps(on:)` |
-| `0x51` (81) | START_RAW_DATA | `01` | `armRawStream()` |
+| `0x51` (81) | START_RAW_DATA | `01` | `armRawStream()`, which also sends 139, 20 and 124 |
 | `0x52` (82) | STOP_RAW_DATA | `01` | `stopRawStream()` |
 | `0x6A` (106) | IMU selector | `01 01` on, `01 00` off | part of the raw-stream calls |
 | `0x14` (20) | ABORT_HISTORICAL_TRANSMITS | `00` | `abortHistoricalTransmits()`, sync start |
@@ -115,8 +115,8 @@ sequence number and treat result `0x02` as "not yet", not as an answer.
 | `0x44` (68) | RUN_ALARM | `02, alarmId` | `runAlarm(alarmId:)` |
 | `0x45` (69) | DISABLE_ALARM | `02 FF` | `disarmAlarm()` |
 | `0x7B` (123) | SELECT_ECG_WRIST | `01, wrist` | `selectEcgWrist(_:)` (MG) |
-| `0x8B` (139) | filtered-ECG gate | `01, on` | `setEcgFiltered(_:)` (MG) |
-| `0x7D` (125) | raw-ECG save | `01, on` | `setEcgRawSave(_:)` (MG) |
+| `0x8B` (139) | filtered-ECG gate | `01, on` | `setEcgFiltered(on:)` (MG) |
+| `0x7D` (125) | raw-ECG save | `01, on` | `setEcgRawSave(on:)` (MG) |
 | `0x7C` (124) | ECG generation | `01`, then `01` stop / `02` start / `03` restart | `controlEcg(_:)` (MG) |
 
 The 4.0's haptics command (79) is refused by the 5.0/MG with result `0x03`; `0x13` is the right one.
@@ -128,8 +128,8 @@ The 4.0's haptics command (79) is refused by the 5.0/MG with result `0x03`; `0x1
    and `2A19`.
 3. Write the hello (`0x91`) **with response**. The strap answers (after an interim reply, see
    the two-step replies above) with a 128-byte reply carrying its identity:
-   serial, firmware version, battery (tenths of a percent, u32), charging, a version hash, a strap
-   signature, whether it is on the wrist and, in revision-3 replies of at least 111 bytes, the
+   serial, firmware version, battery (tenths of a percent, u32), charging, a version hash (the same
+   on every strap with that firmware), a strap signature (unique to the strap: treat it like the serial), whether it is on the wrist and, in revision-3 replies of at least 111 bytes, the
    **lock state**.
 4. Set the clock (`0x0A`). An un-clocked 5.0 refuses to store sensor data at all.
 
@@ -216,13 +216,14 @@ full layout and evidence are in UNKNOWNS.md.
 |---|---|---|
 | 11–14 | 4 | record index (monotonic) |
 | 15–18 | 4 | unix seconds |
+| 19–20 | 2 | sub-second stamp, 32,768ths of a second |
 | 22 | 1 | heart rate, bpm (0 = no reading, e.g. off the wrist) |
 | 23 | 1 | number of R-R intervals (0–4) |
 | 24–31 | 2 each | R-R intervals, **milliseconds** |
-| 41–44 | f32 | motion: largest change in acceleration this second, g |
+| 41–44 | f32 | motion intensity (tracks movement; unit not pinned) |
 | 45–56 | 3 × f32 | gravity vector x, y, z, g |
 | 57–58 | 2 | running step counter, resets to 0 (see below) |
-| 63 | 1 | activity class: 1 walk, 2 run; whether 0 means still or unclassified is open |
+| 63 | 1 | activity class: 1 walk, 2 run (steps rise 1.64 and 2.56 a second); whether 0 means still or unclassified is open |
 | 69–70 | i16 | temperature channel 1, °C × 10 |
 | 71–72 | i16 | temperature channel 2, °C × 10 |
 | 73–74 | 2 | skin temperature, °C × 100 |
@@ -278,8 +279,9 @@ against 4%, and it is set on 31% of awake records but 3% of asleep ones. Bit 1 h
 |---|---|---|
 | 11–14 | 4 | record index |
 | 15–18 | 4 | unix seconds |
+| 19–20 | 2 | sub-second stamp, equal to revision 18's in 1,461 of 1,461 paired records |
 | 21–22 | 2 | burst index |
-| 23–26 | 4 | optical base code (absolute ADC value) |
+| 23–26 | i32 | optical base code (absolute ADC value, signed: 30 of 1,487 records are below zero) |
 | 27–74 | 24 × i16 | waveform deltas: sample *i*+1 = base + running sum (24 Hz) |
 | 75–78 | f32 | **motion**, the same value as revision 18's offset 41 |
 
@@ -292,17 +294,18 @@ exposed it as `RealtimeRecord.heartRate`. From 0.3.6 it is ``RealtimeRecord/moti
 ### Revisions 22, 17 and 16
 
 See ``PublishedRecord`` and ``RawEcgRecord``: revision 22 carries a sensor blob beside
-the revision-18 record of the same second; 17 carries 100 filtered-ECG samples (i16); 16 carries 500
+the revision-18 record of the same second, and repeats its sub-second stamp (19–20), motion (129–132) and
+gravity (133–144) exactly, in 474 of 474 paired records; 17 carries 100 filtered-ECG samples (i16); 16 carries 500
 raw ECG samples, 3 bytes each, 18-bit signed.
 
 ## Live streams
 
 **Live heart rate (`0x28`)**, while TOGGLE_REALTIME_HR is on. Payload from offset 10: unix seconds (4),
-centiseconds (2), heart rate (1), R-R count (1), then R-R intervals in milliseconds (2 each).
+sub-second stamp (2, in 32,768ths of a second), heart rate (1), R-R count (1), then R-R intervals in milliseconds (2 each).
 
 **Live steps (`0x29`)**, firmware 50.44 and later, while TOGGLE_REALTIME_STEPS is on: one 36-byte packet
-a second. Packet counter at 10–13, unix seconds at 14–17, step count at 20–21, status at 22. The stream
-switches itself off after 12 hours and must be turned on again.
+a second. Packet counter at 10–13, unix seconds at 14–17, sub-second stamp at 18–19, step count at 20–21, status at 22. By other
+people's reports the stream switches itself off after about 12 hours; we have not measured that.
 
 **Raw sensor records (`0x2B`)**, while the raw stream is armed. Byte 9 is the revision. Our straps send
 revision 21: 1244-byte frames holding one second of motion at 100 Hz:
@@ -321,7 +324,8 @@ Some MG captures from other people carry a different revision (17, an ECG record
 revision and decodes only what has been verified for it. The revision-17 heart-rate, variability and
 sample fields are read only on revision 17: on revision 21 the same offsets fall inside the accelerometer
 arrays, and reading them gave a "heart rate" of 209 against a real 69 (issue #1, reported by Noah Byrnes).
-On our own revision-21 records that byte ranges from 102 to 226 during a seated session.
+On our own 216 live revision-21 records that byte runs from 0 to 252. In 1,384 stored ones it equals the
+heart rate of the same second once.
 
 ## The standard services
 
