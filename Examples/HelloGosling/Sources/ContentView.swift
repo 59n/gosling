@@ -191,6 +191,11 @@ struct ContentView: View {
             case .linkDropped:
                 add("history: link dropped mid-drain")
                 syncing = false
+            case .damagedFrame(let bytes):
+                add("history: a damaged frame, \(bytes.count) bytes")
+            case .burstDamaged:
+                add("history: burst arrived damaged, not acked; sync again to get it")
+                syncing = false
             case .superseded:
                 add("history: replaced by a newer sync")
             }

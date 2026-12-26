@@ -128,6 +128,10 @@ What an agent migrating a client can lean on without re-measuring:
   all leave the un-acked remainder for the next `syncHistory()`. Stopping
   is safe at any moment, and the next session resumes exactly where the
   stopped one left off.
+- **A damaged burst ends the session unacked.** `.burstDamaged` means call
+  `syncHistory()` again: the strap resends the burst, so skip records you
+  already stored (`recordIndex` tells them apart). Damaged a second time, it
+  is acked and only the raw bytes in `.damagedFrame` remain.
 - **An un-clocked strap banks nothing**, so hello triggers a clock write
   unless `autoClockOnHello = false`.
 - **The strap holds ONE BLE connection** (measured on the test strap):

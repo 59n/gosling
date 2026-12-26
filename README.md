@@ -29,7 +29,8 @@ Version 0.3.7. Everything below exists and has tests.
   relaunches your app in the background, so an overnight link survives the app being closed. See the
   Background use article.
 - **`HistorySync`** runs the whole history download for you, acks included. `abort()` is safe: anything
-  not acked stays on the strap. `stopAfterRecords` splits a backlog of up to about 20 days into smaller
+  not acked stays on the strap. If a burst arrives damaged the session ends without acking it
+  (`.burstDamaged`): sync again to get it. `stopAfterRecords` splits a backlog of up to about 20 days into smaller
   syncs that pick up where the last one stopped.
   Gosling doesn't schedule syncs: it pulls history when you call `strap.syncHistory()`. Call it when your app
   opens and on a timer while connected. The strap records every second, so each call has something new.

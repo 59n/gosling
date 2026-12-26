@@ -158,6 +158,10 @@ The `0x31` marker (offsets from frame offset 8):
 | 13–16 | sector bytes (END only) |
 | 17–20 | offset bytes (END only) |
 
+A burst that arrives with a damaged frame is not acked: Gosling hands the raw bytes over, ends the session and
+reports `HistorySync.Event.burstDamaged`, and the next sync gets the burst again. If the same burst is damaged a
+second time it is acked, so one bad record cannot block the history for good.
+
 Stopping early (`0x14`, a dropped link) is non-destructive: everything not acked stays on the strap and
 comes again next sync.
 
