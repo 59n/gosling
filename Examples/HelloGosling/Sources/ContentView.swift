@@ -181,6 +181,8 @@ struct ContentView: View {
                 add("history: burst start")
             case .record:
                 break // handled by onFrame, which still sees every packet
+            case .unparsedRecord(let frame):
+                add("history: a record Gosling does not decode, \(frame.raw.count) bytes")
             case .burstEnd:
                 add("history: burst end, strap acked")
             case .complete(let records):
@@ -189,6 +191,8 @@ struct ContentView: View {
             case .linkDropped:
                 add("history: link dropped mid-drain")
                 syncing = false
+            case .superseded:
+                add("history: replaced by a newer sync")
             }
         }
         add("sync started: session owns 0x14, 0x22, 0x16, 0x17 now")
