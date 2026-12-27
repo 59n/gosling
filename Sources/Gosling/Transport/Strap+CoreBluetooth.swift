@@ -465,9 +465,9 @@ extension Strap: CBPeripheralDelegate {
                 let found = service.characteristics ?? []
                 if found.contains(where: { $0.uuid == Channel.heartRateMeasurement }) {
                     for c in found where c.uuid == Channel.heartRateMeasurement {
-                        subscribe(c, on: p)
+                        heartRateChar = c
+                        applyHeartRateWish()
                     }
-                    onLog?("subscribing to live HR (2A37) notify")
                 } else {
                     onLog?("heart-rate service found but NO 2A37 characteristic in it: \(found.map { Self.channelLabel($0.uuid) }.joined(separator: ", "))")
                 }
@@ -712,6 +712,24 @@ extension Strap: CBPeripheralDelegate {
         helloSent = true
         commandWrites.sent(Data(Self.clientHello))
         peripheral.writeValue(Data(Self.clientHello), for: writeChar, type: .withResponse)
+    }
+
+    /// Brings the live heart-rate subscription in line with
+    /// ``Strap/wantsHeartRate``. Does nothing without a link; the discovery
+    /// pass calls it again on the next one.
+    @MainActor func applyHeartRateWish() {
+        let plan = HeartRatePlan.action(wanted: wantsHeartRate,
+                                        linkUp: peripheral?.state == .connected,
+                                        hasCharacteristic: heartRateChar != nil)
+        guard plan != .leave, let peripheral, let heartRateChar else { return }
+        if plan == .subscribe {
+            onLog?("subscribing to live HR (2A37) notify")
+            subscribe(heartRateChar, on: peripheral)
+        } else {
+            // Written even when it does not report notifying: a restored link can claim either.
+            onLog?("live HR (2A37) off: not wanted now")
+            peripheral.setNotifyValue(false, for: heartRateChar)
+        }
     }
 
     /// Subscribes one characteristic for notifications, applying

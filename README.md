@@ -20,7 +20,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.7. Everything below exists and has tests.
+Version 0.3.8. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -37,6 +37,8 @@ Version 0.3.7. Everything below exists and has tests.
 - **Live heart rate.** `RealtimeSample` reads the strap's BPM pushes. `Strap.armRawStream()` turns on the
   raw sensor stream. Our straps send motion there (revision 21); `RealtimeRawSample` hands those records over
   raw in `params`, with their layout in the protocol page. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
+  An app that shows the number only while it is open can set `strap.wantsHeartRate = false` in between, so the
+  strap stops sending it about once a second; the stored history keeps the beats.
 - **Live steps.** `Strap.toggleLiveSteps(on:)` turns on the step stream on firmware 50.44, and
   `LiveStepsSample` reads its once-a-second packets. Reportedly it switches itself off after about 12 hours, so switch it on again every few hours.
 - **Strap model and ECG (MG only).** `strap.deviceInfo` reads the model from the standard Device

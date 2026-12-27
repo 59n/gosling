@@ -47,6 +47,16 @@ final class StrapLifecycleTests: XCTestCase {
                        "the measured default: the strap runs unbonded in every capture")
     }
 
+    func testHeartRateIsWantedByDefaultAndCanBeSwitchedWithoutALink() {
+        let strap = Strap()
+        XCTAssertTrue(strap.wantsHeartRate)
+        strap.wantsHeartRate = false
+        XCTAssertFalse(strap.wantsHeartRate, "remembered for the next link")
+        strap.connect(to: "00000000-0000-0000-0000-000000000001")
+        strap.disconnect()
+        XCTAssertFalse(strap.wantsHeartRate, "a disconnect does not forget it")
+    }
+
     func testConnectMovesPhaseToConnecting() {
         let strap = Strap()
         var seen: [Strap.ConnectionPhase] = []

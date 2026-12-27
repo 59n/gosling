@@ -83,6 +83,25 @@ import Foundation
     /// source is ``RealtimeSample``, after ``armRealtimeHR()``.
     public var onHeartRate: ((Int, [Int]) -> Void)?
 
+    /// Whether the strap should send its live heart rate (``onHeartRate``).
+    /// Default true.
+    ///
+    /// The strap sends about one message a second for as long as this is on,
+    /// day and night. Its stored history holds the same beats, so an app that
+    /// only shows the number while it is open can switch this off in between.
+    /// It takes effect at once on a live link and is remembered for the next
+    /// one. Only the Bluetooth subscription changes: no command is sent, and
+    /// history, events and battery readings keep arriving.
+    public var wantsHeartRate = true {
+        didSet {
+            guard wantsHeartRate != oldValue else { return }
+            applyHeartRateWish()
+        }
+    }
+
+    /// The Heart Rate Measurement characteristic of this link, nil between links.
+    var heartRateChar: CBCharacteristic?
+
     /// Called once per Device Information field as the DIS reads land:
     /// the model number, serial, firmware revision, hardware revision and
     /// manufacturer name arrive as five separate reads, and each one fires
@@ -434,6 +453,7 @@ import Foundation
     @MainActor func clearLinkReceiveState() {
         writeChar = nil
         consoleInChar = nil
+        heartRateChar = nil
         pendingConsoleWrites = []
         commandWrites.reset()
         fragmentBuffers = [:]

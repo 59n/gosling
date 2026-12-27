@@ -90,6 +90,18 @@ enum ReconnectPolicy {
     }
 }
 
+/// What to do with the live heart-rate subscription, for ``Strap/wantsHeartRate``.
+enum HeartRatePlan: Equatable {
+    case leave, subscribe, unsubscribe
+
+    /// Without a link or without the characteristic there is nothing to write:
+    /// the next discovery pass asks again.
+    static func action(wanted: Bool, linkUp: Bool, hasCharacteristic: Bool) -> HeartRatePlan {
+        guard linkUp, hasCharacteristic else { return .leave }
+        return wanted ? .subscribe : .unsubscribe
+    }
+}
+
 /// The notify writes for one characteristic on a subscription pass.
 enum NotifyPlan {
     /// The writes to send: `[true]` normally; `[false, true]` when a restored

@@ -169,4 +169,18 @@ final class ReconnectPolicyTests: XCTestCase {
                        "not yet notifying: the plain write arms it")
         XCTAssertEqual(NotifyPlan.notifyWrites(isNotifying: true, restoredLink: true), [false, true])
     }
+
+    // MARK: HeartRatePlan
+
+    func testHeartRateFollowsTheWishOnALiveLink() {
+        XCTAssertEqual(HeartRatePlan.action(wanted: true, linkUp: true, hasCharacteristic: true), .subscribe)
+        XCTAssertEqual(HeartRatePlan.action(wanted: false, linkUp: true, hasCharacteristic: true), .unsubscribe)
+    }
+
+    func testHeartRateIsLeftAloneWithoutALinkOrCharacteristic() {
+        for wanted in [true, false] {
+            XCTAssertEqual(HeartRatePlan.action(wanted: wanted, linkUp: false, hasCharacteristic: true), .leave)
+            XCTAssertEqual(HeartRatePlan.action(wanted: wanted, linkUp: true, hasCharacteristic: false), .leave)
+        }
+    }
 }
