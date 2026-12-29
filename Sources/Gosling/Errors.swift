@@ -3,7 +3,7 @@ import Foundation
 /// The ways a strap session goes wrong, by name.
 ///
 /// Every case here was measured on the test strap (0000000000, fw
-/// 50.44.1.0) across dozens of console sessions, not imagined. Naming them
+/// 50.44.1.0) across dozens of sessions, not imagined. Naming them
 /// is half of handling them: an app that knows its link went `deadLink`
 /// waits out ``LinkEtiquette/reconnectCooldown`` instead of hammering a
 /// strap that is still cleaning up.
@@ -21,26 +21,28 @@ public enum StrapError: Error, Equatable, Sendable {
     /// is the same both times: wait out the cooldown, or wait for a wrist.
     case deadLink
 
-    /// Connected, services discovered, notify channels subscribed, and the
-    /// strap never said one word.
+    /// Connected, and the strap never answered the hello.
     ///
     /// Distinct from ``deadLink``: here even the hello never lands. Seen
     /// with a deeply asleep strap (writes do not even arrive) and with a
     /// strap whose BLE stack is up but firmware is not answering.
+    ///
+    /// Reported on ``Strap/onLinkProblem`` as
+    /// ``Strap/LinkProblem/strapError(_:)``, after three hellos in 30 seconds
+    /// went unanswered.
     case silentStrap
 
     /// A write that never landed at all: the BLE write was accepted by the
     /// phone but the strap never saw it.
     ///
     /// Measured: a long off-wrist strap ("deep sleep") drops writes; a
-    /// wrist shake or a `blueutil` power cycle revives it. This is the
-    /// state where even the console's memory reads fail, on-desk.
+    /// wrist shake or a `blueutil` power cycle revives it.
     case writeNeverLanded
 
     /// The strap disconnected on its own seconds after waking.
     ///
-    /// Measured on every console session: waking the strap opens a window
-    /// of a few seconds (it streams hello + buffered console output), then
+    /// Measured on every desk session: waking the strap opens a window
+    /// of a few seconds (it streams the hello and buffered output), then
     /// it drops the link by itself. Session tools must retry writes inside
     /// that window, and the harness's auto-reconnect must tolerate it.
     case strapClosedWindow

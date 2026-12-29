@@ -10,7 +10,7 @@ final class HistoricalSpO2Tests: XCTestCase {
     private func record(_ payload: [UInt8]) throws -> HistoricalRecord {
         let frame = makeTestFrame(payload: payload)
         guard case .historical(let record)? = frame.dataPacket else {
-            throw XCTSkip("not a historical record")
+            throw WrongShape(expected: "historical record")
         }
         return record
     }

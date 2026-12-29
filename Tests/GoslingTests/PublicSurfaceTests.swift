@@ -129,12 +129,20 @@ final class PublicSurfaceTests: XCTestCase {
             XCTAssertFalse(source.contains("public func send(command"),
                            "\(file): the raw command write must stay internal")
         }
-        let commands = packageRoot()
-            .appendingPathComponent("Sources/Gosling/Transport")
-            .appendingPathComponent("Strap+Commands.swift")
-        let source = try String(contentsOf: commands, encoding: .utf8)
-        XCTAssertFalse(source.contains("public func sendConsole"),
-                       "the console channel is harness plumbing; it stays internal")
+    }
+
+    /// Every callback an app can set on `Strap`, by name.
+    func testPublicCallbacksAreExactlyTheAllowList() throws {
+        let url = packageRoot().appendingPathComponent("Sources/Gosling/Transport/Strap.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        var found = Set<String>()
+        for match in source.matches(of: try Regex(#"public var (?<name>on[A-Z]\w+):"#)) {
+            if let name = match.output["name"]?.substring { found.insert(String(name)) }
+        }
+        XCTAssertEqual(found, ["onHello", "onFrame", "onDisconnect", "onWriteRefusal", "onHeartRate",
+                               "onDeviceInfo", "onBatteryLevel", "onConsoleLine", "onLog", "onPhase",
+                               "onBondChange", "onLinkProblem", "onPowerChange"],
+                       "a public callback changed: decide whether an app needs it, then update this test")
     }
 
     /// The public initialisers, deliberately: the restore identifier is

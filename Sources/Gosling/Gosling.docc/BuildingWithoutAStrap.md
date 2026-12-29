@@ -16,7 +16,6 @@ anywhere.
   reading fixtures while it charged on the other wrist.
 - **The promise.** If the harness is a faithful model of the strap, an
   app built against the simulator should work unchanged on a real strap.
-  The dogfood app (Examples/HelloGosling) runs both paths.
 
 ## Replaying a fixture
 
@@ -63,6 +62,10 @@ for await event in Simulator(fixture: fixture).replay(options: options) {
 
 The 30 seconds is measured, not guessed: on the test strap, 2-10s
 reconnect cooldowns failed every cycle, 30-60s passed every cycle.
+
+A replay only hands you frames. What ``Strap`` and ``HistorySync`` do on a live
+link has to be tried on a strap: setting the clock before `onHello`, the
+`Strap.onLinkProblem` with `.pairingNeeded` signal, a sync that ends with `HistorySync.Event.stalled`.
 
 ## The bundled fixtures
 

@@ -2,21 +2,6 @@ import XCTest
 @testable import Gosling
 
 final class ConsoleTests: XCTestCase {
-    func testBatchedWritesChunksAtEight() {
-        let lines = (1...20).map { "cmd \($0)" }
-        let writes = Console.batchedWrites(from: lines)
-        XCTAssertEqual(writes.count, 3, "20 lines at 8 per write = 8+8+4")
-        // Each write is its lines joined by newline, trailing newline kept.
-        XCTAssertEqual(String(data: writes[0], encoding: .utf8),
-                       (1...8).map { "cmd \($0)" }.joined(separator: "\n") + "\n")
-        XCTAssertEqual(String(data: writes[2], encoding: .utf8),
-                       "cmd 17\ncmd 18\ncmd 19\ncmd 20\n")
-    }
-
-    func testBatchedWritesEmptyInput() {
-        XCTAssertEqual(Console.batchedWrites(from: []), [])
-    }
-
     func testTextLinesExtractsPrintableAscii() {
         // A console line followed by CRLF.
         let bytes = Array("Battery: 74.4%\r\n".utf8)

@@ -1,5 +1,5 @@
 {
-  "session": "2026-12-15 12:56 +0000, test strap, LEFT wrist: the Live Steps live test. 0xA0 01 arms the 1 Hz 0x29 stream (90 packets in 90 s, counter 0..89); the wearer walked mid-test and the step count moved 8 -> 27; 0xA0 00 stops it.",
+  "session": "2026-12-15 12:56 +0100, test strap, LEFT wrist: the Live Steps live test. 0xA0 01 arms the 1 Hz 0x29 stream (90 packets in 90 s, counter 0..89); the wearer walked mid-test and the step count moved 8 -> 27; 0xA0 00 stops it.",
   "strap": {
     "serial": "0000000000",
     "firmware": "50.44.1.0",
@@ -17,7 +17,7 @@
       "direction": "rx",
       "cmd": "0x24",
       "frame": "aa 01 0c 00 01 00 27 11 24 02 a0 01 01 00 00 00 d7 fd 41 13",
-      "note": "reply to 0xA0 on: result byte 0x01. The console simultaneously logs 'Live Steps Data On' / 'SENSORS: Realtime Live Steps enabled'."
+      "note": "reply to 0xA0 on: echoed sequence number 1, result byte 0x01 (success). The console simultaneously logs 'Live Steps Data On' / 'SENSORS: Realtime Live Steps enabled'."
     },
     {
       "direction": "console",
@@ -30,7 +30,7 @@
       "direction": "rx",
       "cmd": "0x29",
       "frame": "aa 01 1c 00 01 00 23 d1 29 01 00 00 00 00 da 2a 21 6b ae 47 08 00 01 00 00 00 00 00 00 00 00 00 ba 24 22 28",
-      "note": "first 0x29 packet, 12:56:12: counter 0, ts 1797335770, step count 8, status 0x01. The stream runs at EXACTLY 1 Hz; the u16 at @18 is constant 18350 in all 90 packets (meaning unpinned, rides in undecodedTail)."
+      "note": "first 0x29 packet, 12:56:12: counter 0, ts 1797335770, step count 8, status 0x01. The stream runs at EXACTLY 1 Hz; the u16 at @18 is constant 18350 in all 90 packets (the sub-second stamp: 0.56 s in 32,768ths)."
     },
     {
       "direction": "rx",
@@ -60,7 +60,7 @@
       "direction": "rx",
       "cmd": "0x24",
       "frame": "aa 01 0c 00 01 00 27 11 24 03 a0 02 01 00 00 00 b3 8c 96 f2",
-      "note": "reply to 0xA0 off: result byte 0x02. The stream stopped within a second; the console logs 'Live Steps Data Off' / 'Realtime Live Steps disabled'."
+      "note": "reply to 0xA0 off: echoed sequence number 2, result byte 0x01 (success). The stream stopped within a second; the console logs 'Live Steps Data Off' / 'Realtime Live Steps disabled'."
     },
     {
       "direction": "console",

@@ -35,7 +35,7 @@
       "direction": "rx",
       "cmd": "0x2f",
       "frame": "aa 01 b4 00 01 00 03 b1 2f 16 80 83 c2 1a 01 a8 40 21 6b 14 0e 04 00 5d 83 07 00 7c ff 55 ff 9c ff c1 ff c8 ff 27 00 e5 ff 01 00 74 ff 88 ff 3a ff e4 fc ca fb 81 fc 35 fd d2 fd 46 fe 67 fe 55 fe 05 fe 4b fe e5 fd a4 fe 4e ff 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 04 20 00 06 c0 05 9f 3c cd 1c 63 bf b8 5e 4b 3e 00 78 e0 3e 00 07 00 00 06 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 de e1 f1 b4",
-      "note": "First R22 record of the drain: 188-byte frame, type 0x2F, marker 0x16, subCommand 0x80. headWordA 18,530,947 = the per-frame counter (+1 per record); headWordB 1,797,341,352 = 2026-12-15 13:29:12 UTC, unix seconds stepping +1 per record; headWordC 0x0E14 (3604, meaning unpinned). The 163-byte blob at 0x15..0xb7 is the raw sensor copy of the DSP's struct; the stable and varying fields are mapped in the PublishedRecord type doc."
+      "note": "First R22 record of the drain: 188-byte frame, type 0x2F, marker 0x16, subCommand 0x80. headWordA 18,530,947 = the record index (+1 a second); headWordB 1,797,341,352 = 2026-12-15 13:29:12 UTC, unix seconds stepping +1 per record; headWordC 0x0E14 (3604, the sub-second stamp: 0.11 s in 32,768ths). The 163-byte blob at 0x15..0xb7 is raw sensor data; the stable and varying fields are mapped in the PublishedRecord type doc."
     },
     {
       "direction": "rx",

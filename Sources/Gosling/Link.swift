@@ -18,7 +18,9 @@ public enum LinkEtiquette {
     /// (or never came up): that is the fast-cycle pattern this measurement
     /// covers. A link that was up at least this long reconnects immediately
     /// with a pending connect, which survives app suspension (see
-    /// `ReconnectPolicy`).
+    /// `ReconnectPolicy`). The wait is also cut short when iOS is about to
+    /// suspend the app: a wait does not survive suspension, a pending connect
+    /// does.
     public static let reconnectCooldown: TimeInterval = 30
 
     /// How long a connect attempt may sit pending before Gosling cancels it
@@ -54,10 +56,9 @@ public enum LinkEtiquette {
 
     /// The strap's three answer states, measured live.
     ///
-    /// - `awake`: worn and sensing. Answers everything, console memory
-    ///   reads included (once, with the fire-and-forget write fix).
+    /// - `awake`: worn and sensing. Answers everything.
     /// - `halfAsleep`: off-wrist but recent. Takes writes, answers nothing.
-    ///   The console hammer run (30 fires over 2 minutes) landed every write
+    ///   A test run (30 writes over 2 minutes) landed every write
     ///   and got zero replies in this state.
     /// - `deepSleep`: long off-wrist. Writes do not even land. Only a wrist
     ///   shake or a `blueutil` power cycle revives it.

@@ -5,22 +5,44 @@
 /// While the raw stream is armed (``Strap/armRawStream(members:)``: START_RAW_DATA
 /// then the two-byte IMU selector, the hardware-verified order on 5/MG), the
 /// strap floods fixed-size records carrying an i16-LE sample series. The one
-/// layout decoded so far is the revision-17 ECG record ("R17"), observed on an MG: exactly 240 bytes, a fixed 26-byte header (sequence, strap
+/// layout decoded into fields here is the revision-17 ECG record ("R17"), observed on an MG: exactly 240 bytes, a fixed 26-byte header (sequence, strap
 /// seconds, subseconds, signal quality, flags, classifier state, average and
-/// live HR, variability), then up to 100 i16 samples. No Gosling capture
-/// carries a revision-17 record (the test strap sends revision 21, below),
-/// so treat the R17 field names as unverified. The heart-rate, variability
+/// live HR, variability), then up to 100 i16 samples: filtered ECG at 100
+/// samples a second, one record a second.
+///
+/// Verified on a 75-second ECG reading on an MG (2026-12-29, started with
+/// ``Strap/ecgStartPlan(wrist:)``): 76 records, no sequence gaps, strap
+/// timestamps one second apart.
+///
+/// - Live HR stays within 2 bpm of the beats in the samples over the ten
+///   seconds before it, and average HR within 1 bpm of all of them.
+/// - Variability is 0xFFFF until just before the reading completes. Its
+///   three values then matched the RMSSD of the last 30 seconds of beats to
+///   about 1 ms.
+/// - Progress ran from 0 to 100 in about 30 s, while the classifier state
+///   went from 1 (running) to 2 (done).
+///
+/// - Signal quality (offset 21) read 0 without electrode contact, 1 with
+///   contact that is new, light or restless, 2 with the arms moving, and 3
+///   when held still. Progress goes back to 0 when contact is lost.
+/// - The samples are the raw ECG (``RawEcgRecord``) divided by about 16
+///   (15.7...15.9 between 2 and 20 Hz, coherence 1.000), filtered, and about
+///   0.26 s late. The filter falls off above 35 Hz.
+///
+/// Two readings on one strap. The other status fields keep the names from
+/// issue #8, and the counts-to-millivolts scale is open. The heart-rate, variability
 /// and sample fields are read only from revision 17; on other revisions they
 /// are nil or empty and the bytes stay in ``params`` (issue #1: on revision
 /// 21 those offsets fall inside accelerometer data).
 ///
 /// # Honesty
 ///
-/// The revision byte is exposed, not assumed: only revision 17 has a
-/// field-by-field decode attested, so only revision 17 gets heart rate,
-/// variability and samples decoded. The other revisions expose revision,
-/// sequence, strap seconds and the signal-quality byte; ``revision`` is how
-/// you tell them apart until a capture attests their headers.
+/// The revision byte is exposed, not assumed: only revision 17 gets heart
+/// rate, variability and samples decoded here. Revision 21, the motion
+/// record, has a settled layout too, but Gosling does not decode it: read
+/// ``params`` with the table in `Protocol.md`. Any other revision has not
+/// been seen; it exposes revision, sequence, strap seconds and the byte at
+/// the signal-quality offset, and ``revision`` tells them apart.
 /// The test strap's rev-21 golden frame (2026-12-14) attests that rev 21 is
 /// a DIFFERENT shape, not a shifted R17: six fixed 100-element arrays behind
 /// a 20-byte header. The six arrays are a 6-axis IMU's samples (three accel
@@ -55,8 +77,9 @@
 /// 34-...  2N  samples, i16 LE each
 /// ```
 public struct RealtimeRawSample: Equatable, Sendable {
-    /// The record's data revision. 17 is the attested ECG ("R17") layout;
-    /// anything else is a shape this parser has not seen attested yet.
+    /// The record's data revision: 17 is the ECG ("R17") layout decoded here,
+    /// 21 the motion record (settled layout in `Protocol.md`, kept raw in
+    /// ``params``). Anything else has not been seen.
     public let revision: UInt8
 
     /// The strap's own record sequence number, u32 LE.
@@ -79,14 +102,15 @@ public struct RealtimeRawSample: Equatable, Sendable {
     /// gate as ``averageHR``. Revision 17 only; nil for other revisions.
     public let liveHR: Int?
 
-    /// The signal-quality byte, verbatim (its meanings are the ECG app's, not
-    /// decoded here). Meaningful only on revision 17, the attested ECG
-    /// layout; on other revisions the byte at this offset belongs to an
-    /// unattested layout and is kept as-is.
+    /// The signal-quality byte, verbatim: 0 no contact, 1 new, light or
+    /// restless contact, 2 moving, 3 steady (see the type doc for the test).
+    /// Meaningful only on revision 17, the ECG layout; on revision 21 the byte
+    /// at this offset is no signal quality and is kept as-is.
     public let signalQualityRaw: UInt8
 
     /// HRV in milliseconds, when available (0xFFFF on the wire means the
-    /// strap has no reading for this record yet). Revision 17 only; nil for
+    /// strap has no reading for this record yet). It matches the RMSSD of the
+    /// last 30 seconds of beats, see the type doc. Revision 17 only; nil for
     /// other revisions.
     public let variability: UInt16?
 
@@ -119,7 +143,7 @@ public struct RealtimeRawSample: Equatable, Sendable {
         self.subsecond = Frame.le16(inner, 11)
         self.signalQualityRaw = inner[13]
         // The ECG fields below are decoded only on revision 17, the one
-        // attested layout. On other revisions (e.g. the rev-21 IMU records)
+        // layout that has them. On other revisions (e.g. the rev-21 IMU records)
         // those offsets fall inside sample arrays, so reading them would
         // report accelerometer data as heart rate (issue #1).
         if inner[1] == 17 {

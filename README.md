@@ -20,7 +20,7 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's in it
 
-Version 0.3.8. Everything below exists and has tests.
+Version 0.4.0. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -30,13 +30,16 @@ Version 0.3.8. Everything below exists and has tests.
   Background use article.
 - **`HistorySync`** runs the whole history download for you, acks included. `abort()` is safe: anything
   not acked stays on the strap. If a burst arrives damaged the session ends without acking it
-  (`.burstDamaged`): sync again to get it. `stopAfterRecords` splits a backlog of up to about 20 days into smaller
-  syncs that pick up where the last one stopped.
+  (`.burstDamaged`): sync again to get it. If the strap goes quiet halfway, the session reports `.stalled`.
+  `stopAfterRecords` splits a backlog of up to about 20 days into smaller syncs that pick up where the last one
+  stopped. It stops at the end of the burst that reaches the number, so you can get slightly more than you asked for.
   Gosling doesn't schedule syncs: it pulls history when you call `strap.syncHistory()`. Call it when your app
   opens and on a timer while connected. The strap records every second, so each call has something new.
-- **Live heart rate.** `RealtimeSample` reads the strap's BPM pushes. `Strap.armRawStream()` turns on the
+- **Live heart rate.** `Strap.onHeartRate` gives BPM and R-R intervals about once a second, with nothing to turn on.
+  `armRealtimeHR()` adds a second stream, read by `RealtimeSample`. `Strap.armRawStream()` turns on the
   raw sensor stream. Our straps send motion there (revision 21); `RealtimeRawSample` hands those records over
-  raw in `params`, with their layout in the protocol page. Of the setup writes, only write 106 (the IMU selector) turns out to matter.
+  raw in `params`, with their layout in the protocol page. Of its five setup writes no
+  run streamed without 106 (the IMU selector), but alone it starts nothing: 81 has to go first.
   An app that shows the number only while it is open can set `strap.wantsHeartRate = false` in between, so the
   strap stops sending it about once a second; the stored history keeps the beats.
 - **Live steps.** `Strap.toggleLiveSteps(on:)` turns on the step stream on firmware 50.44, and
@@ -53,11 +56,12 @@ Version 0.3.8. Everything below exists and has tests.
   repeats and a crescendo.
 - **`LinkEtiquette`** holds the link's measured limits as constants: the 30-second reconnect cooldown,
   MTU 247 and the strap's three sleep states.
-- **`EventPacket`** reads the strap's own pushes: errors, battery level, on and off the wrist, and the
-  10-minute data tick, among others. The codes are documented in `Event.swift`.
+- **`EventPacket`** reads the strap's own pushes: errors, battery level, charging, the battery pack, double
+  taps, on and off the wrist, and the 10-minute data tick, among others. The codes are documented in `Event.swift`.
 - **`DataPacket`** is one stored record in one of four shapes: `HistoricalRecord`, the 124-byte record with
   heart rate, RR intervals, motion, temperatures and sleep state, `RealtimeRecord`, the rarer 88-byte
   24 Hz optical burst, `PublishedRecord` (filtered ECG and revision 22) and `RawEcgRecord`.
+  `rawFrame` holds the whole record as the strap sent it, unknown bytes included: store that too.
 - **`Frame` and `FrameAccumulator`** do the wire format: both checksums, routing and the 4-byte alignment
   the strap insists on. The accumulator puts split notifications back together (a raw ECG frame is 1,584
   bytes, far past the 247-byte MTU).
@@ -74,12 +78,15 @@ Version 0.3.8. Everything below exists and has tests.
 
 ## Compatibility
 
-- **Tested on two straps and two firmware versions**: a WHOOP 5.0 and an MG, on 50.43.2 and 50.44.1.0.
-  Both use the same wire format. Live steps need firmware 50.44 or newer; nothing else is known to depend on
+- **Tested on three straps and two firmware versions**: a WHOOP 5.0 and two MGs, on 50.43.2 and 50.44.1.0.
+  All use the same wire format. Live steps need firmware 50.44 or newer; nothing else is known to depend on
   the version.
 - **Whether a strap is locked depends on its firmware, not on Gosling.** A strap on firmware without the lock
   works out of the box. A locked strap answers the hello and then refuses history and live streams. Gosling
   doesn't unlock straps or change firmware. The lock state is in `Hello.lock`, so your app can tell the wearer.
+- **The strap has to be paired.** Its own service refuses an unpaired link. Tap the strap firmly over and over until
+  its lights flash blue, then connect. It keeps one pairing, so the device it was paired with before has to pair again.
+  Your app hears about it when pairing is needed: `Strap.onLinkProblem` with `.pairingNeeded`.
 - **WHOOP 5.0 and MG only.** The WHOOP 4.0 speaks a different protocol and isn't supported.
 
 ## Quick start
@@ -89,12 +96,9 @@ From nothing to live heart rate:
 ```swift
 import Gosling
 
-// With a strap: scan, connect, the hello runs by itself, then turn on live heart rate.
-let strap = Strap()
-strap.onHello = { hello in
-    print(hello.serial, hello.firmware)
-    strap.armRealtimeHR()
-}
+// With a strap: scan, connect, and the hello runs by itself. Live heart rate needs no command.
+let strap = Strap()   // keep it, and the browser, alive: a strap nobody holds is freed
+strap.onHello = { hello in print(hello.serial, hello.firmware) }
 strap.onHeartRate = { bpm, rr in print(bpm) }   // about once a second
 
 let browser = StrapBrowser()
@@ -121,7 +125,7 @@ MG in the field carries a serial that did not start with `5AM`:
 ```swift
 strap.onDeviceInfo = { info in
     guard info.model == .mg else { return }   // DIS says it is not an MG
-    ...
+    showEcgButton()                           // your own code
 }
 ```
 
@@ -134,32 +138,49 @@ strap attests to it:
 strap.onHello = { hello in
     let model = strap.deviceInfo?.model ?? hello.model   // DIS first, hello as the fallback
     guard model == .mg else { return }   // neither source says it is an MG
-    ...
+    showEcgButton()                      // your own code
 }
 ```
 
 A reading is a list of writes, in order: the wrist selection, the filtered-output gate, the raw-save
 toggle, an offload abort (a running offload competes with the trace), then the ECG generation start.
-The plans are pure data; the app sends them one at a time and waits for each reply (matched by
-sequence) before sending the next. Gosling does not sequence them itself.
+The plans (`ecgStartPlan`, `ecgRestartPlan`, `ecgStopPlan`) are pure data that show the order; apps can't send raw
+command numbers, so call the matching method for each step. Wait for each reply (matched by the sequence number
+the method returns) before the next. Gosling does not sequence them itself.
 
 ```swift
-Strap.ecgStartPlan(wrist: .left)   // 123, 139, 125, 20, 124 in that order
-Strap.ecgRestartPlan()             // 20, 124
-Strap.ecgStopPlan()                // 124, 125, 139: back to the strap's default state
+// Start, in this order (what Strap.ecgStartPlan(wrist: .left) lists)
+strap.selectEcgWrist(.left)        // 123
+strap.setEcgFiltered(on: true)     // 139
+strap.setEcgRawSave(on: true)      // 125
+strap.abortHistoricalTransmits()   // 20
+strap.controlEcg(.start)           // 124
+
+// Stop, back to the strap's default state
+strap.controlEcg(.stop)            // 124
+strap.setEcgRawSave(on: false)     // 125
+strap.setEcgFiltered(on: false)    // 139
 ```
 
-Each write is also a curated command on its own: `selectEcgWrist(_:)`, `setEcgFiltered(on:)`,
-`setEcgRawSave(on:)`, `controlEcg(_:)` and `abortHistoricalTransmits()`. The wrist selection is the
-only ECG write that persists on the strap; the rest end with the session.
+Commands go out one at a time, and `strap.disconnect()` drops the ones still waiting. So after the stop writes, wait
+for the reply to the last one (139) before you disconnect. Otherwise the strap may keep measuring.
+
+The trace then arrives live: one type-0x2B frame a second, read by `RealtimeRawSample`, with 100 filtered
+samples, contact quality, progress and heart rate. A reading takes about 30 seconds of steady contact, and
+losing contact starts it over. Raw save stores the unfiltered 500 Hz trace (`RawEcgRecord`) for the next
+history sync, along with raw optical and motion records, about 5 kB a second; leave 125 out if the live trace
+is enough. Samples are in counts: the scale in millivolts is not known yet.
+
+To restart a reading: `abortHistoricalTransmits()`, then `controlEcg(.restart)`. The wrist selection
+stays on the strap. Whether raw save (125) does too was never measured, so send the stop writes when you are done.
 
 Step counting doesn't need any of this: live steps already exist through `toggleLiveSteps(on:)` on
 firmware 50.44 and newer.
 
 ## What's next
 
-The open questions all need a strap: a revision-20 optical record from a night's sleep and an ECG capture with
-good skin contact. Each one closes an entry in [UNKNOWNS.md](UNKNOWNS.md).
+The open questions all need a strap: a revision-20 optical record from a night's sleep and an ECG recording of
+a known signal, for the millivolt scale. Each one closes an entry in [UNKNOWNS.md](UNKNOWNS.md).
 
 Not planned: WHOOP 4.0 support, health scoring (that's your app's job) and running off the main thread (hop
 yourself).

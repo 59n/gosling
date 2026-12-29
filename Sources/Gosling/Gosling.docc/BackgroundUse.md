@@ -45,11 +45,32 @@ matches the identifier you connected to:
   and the connect completes whenever it can.
 
 Everything else is unchanged after a restoration: drops still follow the
-same rule (a link that was up for at least 30 s reconnects at
-once, a shorter one waits out the measured 30 s cooldown,
-``LinkEtiquette/reconnectCooldown``), ``Strap/autoReconnect`` still decides whether a drop
+same rule (see below), ``Strap/autoReconnect`` still decides whether a drop
 reconnects at all, and ``Strap/disconnect()`` still ends the session
 for good (a released manager is not restored).
+
+## Drops while the app is in the background
+
+- **A link that was up for at least 30 seconds** reconnects at once. The
+  connect stays pending, CoreBluetooth holds it while the app is suspended,
+  and iOS wakes the app when the strap is back.
+- **A shorter link, or a connect that failed,** waits out the measured
+  cooldown of 30 seconds first (``LinkEtiquette/reconnectCooldown``). A
+  suspended app cannot wait, so Gosling asks iOS for the time. When iOS does
+  not give all of it, the connect goes out early, just before the app is
+  suspended. Such an early link may take writes and answer nothing;
+  ``Strap/onLinkProblem`` then reports ``StrapError/silentStrap``.
+- **Bluetooth off** ends the link (``Strap/onPowerChange``, then
+  ``Strap/onDisconnect``). When it is on again and iOS lets the app run,
+  Gosling connects anew, unless you switched ``Strap/autoReconnect`` off
+  meanwhile.
+
+## The first connect needs a pairing
+
+The strap's own service answers only over a paired link. On an unpaired one
+``Strap/onLinkProblem`` reports ``Strap/LinkProblem/pairingNeeded``. Let the
+user pair while your app is on the screen: from the background nobody can
+tap the strap until its lights flash blue, or accept the system's question.
 
 ## What only a phone can prove
 
@@ -57,4 +78,6 @@ The decision logic (adopt, reconnect, or ignore the restored straps) is
 a pure function and fully tested without CoreBluetooth. The restoration
 itself, the relaunch-and-hand-back dance, only happens on an iPhone:
 the simulator has no BLE stack, and macOS has no state restoration at
-all (the restore identifier is ignored there by design).
+all (the restore identifier is ignored there by design). The same goes for
+how much time iOS gives the cooldown, and for what it reports when Bluetooth
+is switched off under a live link.

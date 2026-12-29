@@ -32,7 +32,8 @@ public struct Hello: Equatable, Sendable {
     public let strapSignatureHex: String?
 
     /// The lock state, when the reply carried one (revision 3 replies with a
-    /// body of at least 111 bytes do).
+    /// body of at least 111 bytes do). Nil on any other revision: its layout
+    /// has not been seen, so the bits could mean something else.
     public let lock: LockState?
 
     /// Whether the strap reported itself on-wrist.
@@ -65,6 +66,7 @@ public struct Hello: Equatable, Sendable {
     static let offsetError = 103          // bit field: 0x40 = LOCKED, 0x80 = lock uninitialised
     static let offsetLockCounter = 107    // u32, a lock-related counter (seconds)
     static let lockInfoMinLength = 111
+    static let lockRevision: UInt8 = 3    // body[0]: the only revision whose lock bits are verified
 
     /// Parses a hello reply body from a ``Response``. Returns nil when the
     /// body is too short or the serial bytes are not text.
@@ -100,7 +102,7 @@ public struct Hello: Equatable, Sendable {
             self.onWrist = nil
         }
         let error = response.byte(Self.offsetError) ?? 0
-        if response.body.count >= Self.lockInfoMinLength {
+        if response.byte(0) == Self.lockRevision, response.body.count >= Self.lockInfoMinLength {
             if error & 0x80 != 0 {
                 self.lock = .notInitialised
             } else if error & 0x40 != 0 {

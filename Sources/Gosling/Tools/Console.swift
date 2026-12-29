@@ -1,45 +1,15 @@
 import Foundation
 
-/// The debug console: text in, text out. INTERNAL, not public API.
+/// The debug console: text out. INTERNAL, not public API.
 ///
-/// App builders never touch the console. It is ASCII text on the console's
-/// output characteristic (fd4b0009) in answer to text lines written to its
-/// input characteristic (fd4b0008); the harness's own tests and tools use it.
+/// The strap's console output is ASCII text on its own characteristic
+/// (fd4b0009); an app can listen to it on ``Strap/onConsoleLine``. Gosling
+/// writes nothing to the console.
 ///
-/// The console is *text*, not frames: no SOF, no CRCs, no routing. A
-/// command is a line of ASCII ending in newline; the answer is more lines.
+/// It is *text*, not frames: no SOF, no CRCs, no routing.
 /// That is why ``Strap`` routes fd4b0009 notifications through
 /// ``Console/textLines(from:)`` instead of into the frame parser.
 enum Console {
-    /// Joins command lines into write payloads, at most
-    /// ``LinkEtiquette/maxBatchPerWrite`` (8) lines per write.
-    ///
-    /// Measured: the strap answers every line of a batch, so batching
-    /// means fewer writes, and one long-lived connection survives 15+
-    /// writes without the strap dropping it.
-    ///
-    /// Each line keeps its trailing newline: the strap's console reads
-    /// commands line by line, and a batch is just several lines in one
-    /// write. Pure formatting, so it is testable without a strap.
-    static func batchedWrites(from lines: [String]) -> [Data] {
-        guard !lines.isEmpty else { return [] }
-        var writes: [Data] = []
-        var batch: [String] = []
-        for line in lines {
-            batch.append(line)
-            if batch.count == LinkEtiquette.maxBatchPerWrite {
-                writes.append(payload(from: batch))
-                batch = []
-            }
-        }
-        if !batch.isEmpty { writes.append(payload(from: batch)) }
-        return writes
-    }
-
-    private static func payload(from lines: [String]) -> Data {
-        Data((lines.joined(separator: "\n") + "\n").utf8)
-    }
-
     /// Extracts the text lines from a console notification's bytes.
     ///
     /// Mirrors the session tools' `printable()`: keep printable ASCII, end

@@ -57,15 +57,31 @@ final class LiveStepsTests: XCTestCase {
         XCTAssertEqual(sample.undecodedTail.dropFirst(2).allSatisfy { $0 == 0 }, true)
     }
 
-    func testShortFrameIsRejected() {
-        // A 0x29 frame truncated before the status byte must not parse.
-        let bytes = frame(firstPacketHex)?.raw
-        guard let full = bytes, let short = Frame(Array(full.prefix(22))) else {
-            // Length field disagrees after truncation, which is itself a
-            // rejection; either way LiveStepsSample must stay nil.
-            return
+    /// A shorter 0x29 packet with a good header and CRC32 is a real `Frame`
+    /// but not a step sample. Lengths 24 to 26 used to crash the parser, and
+    /// 23 to 26 read CRC bytes as the count or the status.
+    func testShorterPacketsAreRejected() throws {
+        let payload = Array(try XCTUnwrap(frame(firstPacketHex)).raw[8..<32])
+        for length in 15...35 {
+            let short = makeTestFrame(payload: Array(payload.prefix(length - 12)), align: false)
+            XCTAssertEqual(short.kind, .liveSteps)
+            XCTAssertEqual(short.raw.count, length)
+            XCTAssertNil(short.liveStepsSample, "\(length) bytes")
         }
-        XCTAssertNil(short.liveStepsSample)
+        XCTAssertNotNil(makeTestFrame(payload: payload, align: false).liveStepsSample)
+    }
+
+    /// Both toggles are answered with success. The two replies carry the
+    /// echoed sequence number (1 and 2) before the result, and that 2 was once
+    /// read as "result 2 for off". The check from outside the reply: the echo
+    /// equals the sequence number of the command the fixture sent.
+    func testBothToggleRepliesReportSuccess() throws {
+        let frames = try Fixture.bundled("live-steps-20261215").events.compactMap(\.parsedFrame)
+        let commands = frames.filter { $0.kind == .command }
+        let replies = frames.compactMap(\.response)
+        XCTAssertEqual(commands.map(\.params.first), [1, 0], "on, then off")
+        XCTAssertEqual(replies.map(\.echoedSeq), commands.map(\.seq))
+        XCTAssertEqual(replies.map(\.result), [.success, .success])
     }
 
     func testWrongKindYieldsNil() throws {

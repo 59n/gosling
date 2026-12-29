@@ -14,7 +14,7 @@ import Foundation
 /// 14 captures). The optional record shapes (markers 0x11 and 0x16, not
 /// sent by a strap in its default configuration) decode to
 /// ``PublishedRecord``; a Dec 15 finger capture carried 0x11 (every
-/// frame's samples zero: the filter had no beats to filter), and a
+/// frame's samples zero: why is open, the raw records do hold beats), and a
 /// Dec 15 drain capture carried 0x16. Marker 0x10 decodes to
 /// ``RawEcgRecord``. Markers 0x14 (raw optical, 2,140 bytes, issue #8)
 /// and 0x15 (motion sensors, the live raw stream's layout) are not
@@ -28,6 +28,14 @@ import Foundation
 /// attestation (capture statistics, golden bytes). This enum is the wire-level facade: ``Frame/dataPacket``
 /// returns it, and the common head (record index, unix second) is reachable without switching.
 ///
+/// # Nothing is left out
+///
+/// Not every byte has a known meaning, so ``rawFrame`` hands over the whole
+/// frame of any shape. Store it beside what you decode. After
+/// ``HistorySync`` has acked a burst the strap may drop its records, and
+/// ``Frame/init(_:)`` with ``init(frame:)`` reads a stored frame again, also
+/// in a later version of Gosling that knows more fields.
+///
 /// # A note on offset 27 of the real-time record
 ///
 /// Offset 27 of the 88-byte record is not a direct BPM byte. On this
@@ -39,25 +47,44 @@ public enum DataPacket: Equatable, Sendable {
     case historical(HistoricalRecord)
     /// The 88-byte real-time record: one second of 24 Hz optical PPG.
     case realTime(RealtimeRecord)
-    /// A revision-gated record from the "Publishing R%u" family: the
+    /// One of the two optional record shapes: the
     /// 240-byte filtered-ECG record (marker 0x11) or the 188-byte
     /// revision-22 record (marker 0x16). Not sent by default; a Dec 15
-    /// finger capture carried 0x11 (all-zero samples: the filter output
-    /// needs detected beats), and a Dec 15 drain capture carried 0x16.
+    /// finger capture carried 0x11 (all-zero samples, why is open), and a Dec 15 drain capture carried 0x16.
     case published(PublishedRecord)
     /// The 1584-byte raw-ECG record (marker 0x10): 500 electrode
     /// samples, not sent by default. Arrives fragmented on the wire (6x244 B +
     /// 120 B): reassemble with ``FrameAccumulator`` first.
     case rawEcg(RawEcgRecord)
 
-    /// The strap's monotonic lifetime record counter: +1 per record of
-    /// any shape, independent of the clock.
+    /// The strap's lifetime counter of recorded seconds, independent of the
+    /// clock. **Not unique:** every kind of record of one second carries the
+    /// same index (over 13,000 pairs of revisions 16, 17, 18, 20, 21, 22 and
+    /// 26, no exception, December 2026). Now and then an index also comes back
+    /// at another time, 19 times in about 15,000 historical records. To
+    /// recognise a record that arrives twice, compare its kind, this index and
+    /// its time together.
     public var recordIndex: UInt32 {
         switch self {
         case .historical(let r): return r.recordIndex
         case .realTime(let r): return r.recordIndex
         case .published(let r): return r.headWordA
         case .rawEcg(let r): return r.sequence
+        }
+    }
+
+    /// The whole frame as the strap sent it, header and checksums included,
+    /// whatever the shape. The index is the frame offset.
+    ///
+    /// ```swift
+    /// store.add(time: packet.unixTime, raw: packet.rawFrame)
+    /// ```
+    public var rawFrame: [UInt8] {
+        switch self {
+        case .historical(let r): return r.rawFrame
+        case .realTime(let r): return r.rawFrame
+        case .published(let r): return r.rawFrame
+        case .rawEcg(let r): return r.rawFrame
         }
     }
 
@@ -77,9 +104,13 @@ public enum DataPacket: Equatable, Sendable {
     }
 
     /// The heart rate the strap measured this second, in BPM: the raw
-    /// byte historical records carry (@22). Only historical records do:
+    /// byte historical records carry (@22). Nil for every other shape:
     /// the real-time record's byte 78 was motion, not HR, so that shape
-    /// returns nil here. Published and raw-ECG records carry no HR byte.
+    /// returns nil here. The two ECG records (markers 0x10 and 0x11) do have
+    /// heart-rate bytes, filled only during a reading: the average at @27 and
+    /// the live one at @28 (0 in 0x10), in ``RawEcgRecord/statusBytes`` and
+    /// ``PublishedRecord/StatusBlock/bytes`` at index 4 and 5. They belong to
+    /// the ECG reading, not to the per-second record, so this returns nil.
     public var heartRate: UInt8? {
         switch self {
         case .historical(let r): return r.heartRate

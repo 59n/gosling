@@ -15,11 +15,14 @@ import Foundation
 ///
 /// Bytes whose meaning is open or only partly known: @10, the head byte
 /// @21 (constant 0 in every captured record), @32, the cardiac/status
-/// block (@33..40), the unknown words (@59..62), the status words
-/// (@75..80; what is known of @75 and @79 is in `Protocol.md`) and the
-/// marker-and-optical tail (@104..119). They ship raw as
+/// block (@33..40), the second step counter (@61..62), the status words
+/// @77..78 and @80, and the marker-and-optical tail (@104..119). They ship raw as
 /// ``undecodedTail`` plus the named raw fields below. Bytes @64..68 are 0
-/// in all 56,727 records checked and are not exposed. See UNKNOWNS.md.
+/// in all 56,727 records checked and have no field of their own. See
+/// UNKNOWNS.md.
+///
+/// ``rawFrame`` holds every byte, those included. Store it beside the decoded
+/// fields: once a burst is acked, the strap may drop the record.
 public struct HistoricalRecord: Equatable, Sendable {
     // MARK: - Nested types
 
@@ -35,8 +38,9 @@ public struct HistoricalRecord: Equatable, Sendable {
         case still = 0
         /// Walking.
         case walking = 1
-        /// Running, going by its step rate (see above); no capture has a
-        /// labelled run yet.
+        /// Running, going by its step rate (see above). No capture has a
+        /// labelled run yet, and arms swung fast on the spot read as this
+        /// too (69 of 80 seconds on an MG), so it follows the arm.
         case running = 2
     }
 
@@ -139,7 +143,8 @@ public struct HistoricalRecord: Equatable, Sendable {
         /// against 5% when the bits are 0, and the step counter rises
         /// 1.76 per second with them set. What separates 1, 2 and 3 is
         /// open: our strap mostly reports 3, the second strap mostly 2
-        /// (issue #7).
+        /// (issue #7). Swinging the arms without walking sets them too, to 3
+        /// for all of a 40 s test on an MG.
         public let sustainedWalk: UInt8
 
         /// The old name of ``movement``, from before issue #7 showed
@@ -155,10 +160,10 @@ public struct HistoricalRecord: Equatable, Sendable {
 
     // MARK: - Attested fields
 
-    /// The strap's monotonic lifetime record counter, u32 LE at frame
-    /// offset 11. Advances +1 per record, independent of the clock (it
-    /// keeps counting across gaps). Attested: +1 per record across every
-    /// capture.
+    /// The strap's lifetime counter of recorded seconds, u32 LE at frame
+    /// offset 11. It goes up by 1 a second and does not follow the clock.
+    /// The same in every kind of record of that second, so not unique: see
+    /// ``DataPacket/recordIndex``.
     public let recordIndex: UInt32
 
     /// When this second happened: unix seconds, u32 LE at frame offset 15.
@@ -194,7 +199,8 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// HRV input. Attested: count at offset 23, intervals from offset 24;
     /// the captures carry 333...1998 ms values, all four
     /// slots valid whenever the count covers them (RR2 499/499 in
-    /// range, RR3 22/22, RR4 2/2). Count reached 4 on this strap; older
+    /// range, RR3 22/22, RR4 2/2). A slot past the count is left out here and
+    /// stays readable in ``rawFrame``. Count reached 4 on this strap; older
     /// decoders that read only two intervals drop the last two.
     public let rrIntervals: [UInt16]
 
@@ -206,9 +212,10 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// Motion intensity: a little-endian float32 at frame offset 41.
     /// Attested: in the Dec 14 captures it
     /// separates walking records (mean 0.786, n=524) from still ones
-    /// (mean 0.068), range 0.0038...12.63. Its exact unit (g? a
-    /// dimensionless energy?) is unpinned; what is pinned is that it is
-    /// a float the strap computes per second and that it tracks motion.
+    /// (mean 0.068), range 0.0038...12.63. It follows jerk, the change in
+    /// acceleration from sample to sample (corr 0.96 with the raw
+    /// accelerometer over 493 s on an MG), not the size of the
+    /// acceleration. The exact formula is open, see UNKNOWNS.md.
     /// The Dec 15 link-down wear adds that swings spike it (max 6.34
     /// through one arm swing) while the quiet stretch of the same walk
     /// averages 0.13, so a per-second reader sees the swing, not a
@@ -228,7 +235,8 @@ public struct HistoricalRecord: Equatable, Sendable {
     public let gravity: Gravity
 
     /// The motion class the strap assigned: 0 still, 1 walking, 2
-    /// running. Nil when the byte holds something else (never observed).
+    /// running. Nil when the byte holds something else (never observed); the
+    /// byte itself is `rawFrame[63]`.
     public let activity: Activity?
 
     /// First auxiliary temperature, degrees Celsius: signed i16 at frame
@@ -266,19 +274,64 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// often in the second the heart rate drops to 0 as the strap comes
     /// off; issue #6 saw the same on a second strap (a drop after taking
     /// the strap off and on).
+    ///
+    /// It can undercount short indoor walks: 69 for 100 hand-counted steps
+    /// around a room (MG, 2026-12-29). Arm swinging without steps counts.
     public let stepCounter: UInt16
 
     /// The step counter's old name, from before it was pinned.
     @available(*, deprecated, renamed: "stepCounter")
     public var unknownWord57: UInt16 { stepCounter }
 
-    /// A u16 LE word at frame offsets 59-60, raw. Capture values cluster
-    /// per session (121, 184, 166...) and look cadence-ish, but nothing
-    /// pins them.
-    public let unknownWord59: UInt16
+    /// The time of one stride (two steps) in hundredths of a second: u16 LE
+    /// at frame offsets 59-60. 109 means 1.09 s, or 110 steps a minute.
+    ///
+    /// Checked against ``stepCounter`` on a real walk (5.0 strap,
+    /// 2026-12-15): over 78 windows of 20 s it is 0.997 times the measured
+    /// time per two steps (middle half 0.988...1.005, corr 0.93). It keeps
+    /// its last value while standing, so use it only while the step counter
+    /// rises, and it starts at 100.
+    public let strideCentiseconds: UInt16
+
+    /// The stride time's old name, from before it was pinned.
+    @available(*, deprecated, renamed: "strideCentiseconds")
+    public var unknownWord59: UInt16 { strideCentiseconds }
+
+    /// The optical sensor's light setting, raw: u16 LE at frame offsets 75-76.
+    /// The number names one combination of LED drive and offset, in steps of
+    /// 16; it is not a brightness.
+    ///
+    /// On an MG (2026-12-29) each value went with one green drive and one
+    /// offset in the raw optical record (``OpticalRecord``) of the same
+    /// second, in 513 of 513 seconds over three settings: 1792 with drive
+    /// 1400 and offset 0, 2640 with 2750 and 800, 2400 with 2200 and 1600.
+    /// The strap picks again when it recalibrates, often after a change of
+    /// fit, but a loose and a tight strap can also read the same.
+    ///
+    /// The top bits are flags, seen around such a change: 0x4000, 0x8000 and
+    /// 0x2000. 0x1000 may be one as well (UNKNOWNS.md). 3072 marks the one or two stale records written when the strap
+    /// starts storing again after a pause: skip those. How the number encodes
+    /// drive and offset is open.
+    public let lightSetting: UInt16
+
+    /// The SpO2 burst marker, raw: the byte at frame offset 79. It is 6
+    /// outside a measuring burst and one other value inside it: 178 on our
+    /// strap (all 360 burst records and no others) and 98 on a second strap
+    /// (issue #6). Compare it with 6, not with 178, since the value inside
+    /// differs by strap and why is open. The reading itself is ``sleepSpO2``.
+    public let spo2BurstMarker: UInt8
 
     /// The byte at frame offset 10, raw: 128, 130 or 0 in our captures
-    /// (48,291, 8,089 and 347 of 56,727 records). Meaning open.
+    /// (48,291, 8,089 and 347 of 56,727 records). It is 0 while the strap is
+    /// running an ECG measurement, and for about 20 s after.
+    ///
+    /// Counted over all captures on two MGs: of 862 records with 0, 856 have
+    /// a raw ECG record in the same second, one whose lead-off count (0x5fe,
+    /// see ``RawEcgRecord/undecodedTail``) is 10 or 11. Stored raw records
+    /// alone do not do it: 2,027 other seconds also have a raw ECG record but
+    /// read 128 here, all but 4 of them idle ones with a count of 0, and so do
+    /// 1,382 seconds with only raw optical or motion records. What separates
+    /// 128 and 130 is open.
     public let unknownByte10: UInt8
 
     /// The byte at frame offset 32, raw, just past the R-R slots: 0 in 90%
@@ -310,7 +363,12 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// records against 19.8% when set). On our strap it is always clear and
     /// R-R intervals and ``heartRateAlt`` track the heart rate normally. It
     /// seems to depend on the firmware or the model; which one is open.
-    public let hrQualityFlags: UInt8
+    public let unknownByte36: UInt8
+
+    /// The old name of ``unknownByte36``, from when it was taken for a
+    /// heart-rate quality flag. It is not one.
+    @available(*, deprecated, renamed: "unknownByte36")
+    public var hrQualityFlags: UInt8 { unknownByte36 }
 
     /// The heart-rate byte's duplicate at frame offset 37. Identical to
     /// @22 in 98.89% of the Dec 14 capture records; the strap writes the
@@ -423,18 +481,35 @@ public struct HistoricalRecord: Equatable, Sendable {
 
     // MARK: - The rest, raw
 
-    /// The bytes of this record with no settled meaning, in frame order,
-    /// apart from ``unknownByte10`` and ``unknownByte32``: the head byte (@21, constant 0 in every captured record),
+    /// The whole frame as the strap sent it, header and checksums included.
+    ///
+    /// The index is the frame offset used in this documentation, so
+    /// `rawFrame[63]` is the ``activity`` byte also when it holds a value
+    /// this version has no name for. It takes about 160 bytes a record:
+    /// 160 MB for a million records kept in memory.
+    public let rawFrame: [UInt8]
+
+    /// The bytes with no settled meaning when this property was made, in frame
+    /// order; its shape stays the same so stored tails stay readable, also
+    /// where a byte has since got its own name. ``unknownByte10`` and
+    /// ``unknownByte32`` are not in it. It holds the head byte (@21, constant 0 in every captured record),
     /// the cardiac/status block (@33..40), the three status words
-    /// (@75..80), the SpO2 byte (@82), the step counter and unknown
-    /// words (@57..62), and the whole tail (@83..119: zero padding, the
+    /// (@75..80), the SpO2 byte (@82), the step counter, stride time and
+    /// second step counter (@57..62), and the whole tail (@83..119: zero padding, the
     /// constant 0x01 marker at @104, the optical pairs, the trailing
     /// float).
     ///
     /// Exposed raw so an integrator can inspect (or decode ahead of
     /// gosling) without reaching into ``Frame/raw``. What fills it in is
     /// in UNKNOWNS.md.
-    public let undecodedTail: [UInt8]
+    public var undecodedTail: [UInt8] {
+        // Frame order, contiguous runs only.
+        Array(rawFrame[21..<22])          // head byte (constant 0 in captures)
+            + rawFrame[33..<41]           // cardiac + status block
+            + rawFrame[57..<63]           // step counter 57, stride time 59, @61
+            + rawFrame[75..<120]          // status words, SpO2, padding, marker,
+                                          // optical pairs, trailing float
+    }
 
     // MARK: - Parsing
 
@@ -448,6 +523,7 @@ public struct HistoricalRecord: Equatable, Sendable {
         self.unixTime = Frame.le32(bytes, 15)
 
         guard bytes.count >= 124 else { return nil }
+        self.rawFrame = bytes
         self.subsecond = Frame.le16(bytes, 19)
         self.heartRate = bytes[22] == 0 ? nil : bytes[22]
         let count = Int(bytes[23])
@@ -476,26 +552,18 @@ public struct HistoricalRecord: Equatable, Sendable {
             sustainedWalk: (packed >> 2) & 0x03)
 
         self.stepCounter = Frame.le16(bytes, 57)
-        self.unknownWord59 = Frame.le16(bytes, 59)
+        self.strideCentiseconds = Frame.le16(bytes, 59)
+        self.lightSetting = Frame.le16(bytes, 75)
+        self.spo2BurstMarker = bytes[79]
         self.unknownByte10 = bytes[10]
         self.unknownByte32 = bytes[32]
         self.cardiacFlags = bytes[33]
-        self.hrQualityFlags = bytes[36]
+        self.unknownByte36 = bytes[36]
         self.heartRateAlt = bytes[37]
         self.spo2Candidate = bytes[82]
         self.opticalBaseline = OpticalPair(first: bytes[106], second: bytes[107])
         self.opticalAmplitude = OpticalPair(first: bytes[108], second: bytes[109])
         self.trailingFloat = Float(bitPattern: Frame.le32(bytes, 113))
-
-        // Frame order, contiguous runs only. Everything the named fields
-        // above do not cover.
-        var tail: [UInt8] = []
-        tail += Array(bytes[21..<22])     // head byte (constant 0 in captures)
-        tail += Array(bytes[33..<41])     // cardiac + status block
-        tail += Array(bytes[57..<63])     // step counter 57, unknown word 59, @61
-        tail += Array(bytes[75..<83])     // status words + SpO2 candidate
-        tail += Array(bytes[83..<120])    // padding, marker, optical, trailing float
-        self.undecodedTail = tail
     }
 
     // MARK: - Conveniences
@@ -510,8 +578,10 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// The strap also stores the direct BPM byte (``heartRate``); the two
     /// agree when both are present. This one survives records where the
     /// HR byte read 0 but an RR interval exists, and it is the number
-    /// HRV work wants anyway (it comes from the same interval).
+    /// HRV work wants anyway (it comes from the same interval). Nil without
+    /// an interval, and when the first one is 0.
     public var heartRateFromIntervals: Double? {
-        rrIntervals.first.map { 60000.0 / Double($0) }
+        guard let first = rrIntervals.first, first > 0 else { return nil }
+        return 60000.0 / Double(first)
     }
 }

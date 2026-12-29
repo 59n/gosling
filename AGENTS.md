@@ -11,7 +11,7 @@ A Swift package (library product `Gosling`, iOS 16+ / macOS 13+) that speaks
 the WHOOP 5.0 / MG strap's Bluetooth protocol: scanning, the hello
 handshake, live heart rate, the raw waveform stream, the historical
 offload and buzz/alarm. Every constant carries the measurement behind it.
-v0.3.8.
+v0.4.0.
 
 ## Read order
 
@@ -33,15 +33,18 @@ v0.3.8.
 ```swift
 import Gosling
 
-let browser = StrapBrowser()
-browser.onStrapFound = { device in strap.connect(to: device.identifier) }
-browser.start()
+let strap = Strap()                       // @MainActor; keep it in a property
+strap.onPhase      = { phase in print(phase) }     // connecting/connected/reconnecting/failed
+strap.onHello      = { hello in print(hello) }     // fires itself after connect
+strap.onFrame      = { frame in print(frame) }     // every non-hello frame, parsed
+strap.onHeartRate  = { bpm, rr in print(bpm) }     // live BPM via standard 0x2A37
 
-let strap = Strap()                       // @MainActor, like everything here
-strap.onPhase      = { phase in ... }     // connecting/connected/reconnecting/failed
-strap.onHello      = { hello in ... }     // fires itself after connect
-strap.onFrame      = { frame in ... }     // every non-hello frame, parsed
-strap.onHeartRate  = { bpm, rr in ... }   // live BPM via standard 0x2A37
+let browser = StrapBrowser()              // keep it alive too
+browser.onStrapFound = { device in
+    browser.stop()
+    strap.connect(to: device.identifier)
+}
+browser.start()
 ```
 
 Reference integration in-repo: `Examples/ReferenceIntegration/
@@ -51,15 +54,20 @@ need.
 
 ## Invariants that will bite you
 
-- **Everything is `@MainActor`.** `Strap` is main-actor isolated by design
+- **`Strap` and `HistorySync` are `@MainActor`,** by design
   (CoreBluetooth's manager runs on the main queue). Hop to your own actor
-  for off-main work; never spin a lock around Strap state.
+  for off-main work; never spin a lock around Strap state. The parsers
+  (`Frame`, the record types, `FrameAccumulator`), `Fixture` and
+  `Simulator` are plain values you can use on any thread. `StrapBrowser`
+  has no actor annotation, but its callbacks arrive on the main queue.
 - **The hello fires itself.** Don't send cmd 0x91 yourself. And
   `autoClockOnHello` is load-bearing: an un-clocked 5.0 discards sensor
-  data, so don't turn it off without replacing `setClock()`.
-- **Frames ride ANY of four notify characteristics.** Channel is not
-  predictable per frame type; gosling subscribes to all four and parses
-  what arrives. Don't route by channel.
+  data, so don't turn it off without replacing `setClock()`. The clock is
+  set before `onHello` is called.
+- **Route by frame type, not by characteristic.** In all our captures
+  replies came on fd4b0003 and history and live streams on fd4b0005, but
+  events came on both 0004 and 0005. fd4b0007 carries diagnostics that are
+  not frames: Gosling keeps them out of the parser.
 - **Live HR has two sources.** The standard Bluetooth Heart Rate service
   (0x2A37) gives it via `onHeartRate` with nothing to arm. After
   `armRealtimeHR()` the strap also pushes it as type-0x28 frames on the
@@ -72,7 +80,11 @@ need.
   accepts writes and answers nothing. It's `LinkEtiquette.reconnectCooldown`.
 - **History needs the ack loop.** `syncHistory()` runs the whole
   conversation; if you reimplement it, each burst must be ACKed (0x17) or
-  the drain stalls.
+  the drain stalls. `stopAfterRecords` takes effect at the end of the burst
+  that reaches it, so `recordCount` can pass the cap by less than a burst.
+  `.stalled` means the strap went quiet: sync again later.
+- **The strap must be paired.** Without a pairing the link comes up and the
+  strap's own service refuses it: handle `Strap.onLinkProblem` with `.pairingNeeded`.
 
 ## Testing without a strap
 
@@ -83,7 +95,7 @@ is testable in CI and on a desk:
 
 ```swift
 let fixture = try Fixture.bundled("hello-session-20261213")
-for await event in Simulator(fixture: fixture).replay() { ... }
+for await event in Simulator(fixture: fixture).replay() { print(event) }
 ```
 
 SwiftPM gotchas already hit once, don't rediscover: fixture resources must
@@ -152,7 +164,9 @@ Two more from #5:
 
 - **Nothing the strap frees may vanish.** Anything the history ack releases
   must reach the app, decoded or raw. A record Gosling cannot read is handed over
-  as `.unparsedRecord`, never skipped.
+  as `.unparsedRecord`, never skipped, and every decoded one carries its whole
+  frame as `rawFrame`. A new record type gets that property too, and a line in
+  `StoredRecordBytesTests`.
 - **Assume the app gets suspended.** A timer stops while iOS suspends the app.
   Anything that must happen while the app sleeps has to be something
   CoreBluetooth holds for us (a pending connect), not an `asyncAfter`.

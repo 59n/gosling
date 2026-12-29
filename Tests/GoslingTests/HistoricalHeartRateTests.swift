@@ -7,7 +7,7 @@ final class HistoricalHeartRateTests: XCTestCase {
     private func record(_ payload: [UInt8]) throws -> HistoricalRecord {
         let frame = makeTestFrame(payload: payload)
         guard case .historical(let record)? = frame.dataPacket else {
-            throw XCTSkip("not a historical record")
+            throw WrongShape(expected: "historical record")
         }
         return record
     }
@@ -50,6 +50,12 @@ final class HistoricalHeartRateTests: XCTestCase {
         let record = try record(HistoricalTestBytes.payload(rr1: 1027))
         XCTAssertEqual(try XCTUnwrap(record.heartRateFromIntervals), 60000.0 / 1027.0,
                        accuracy: 0.001)
+    }
+
+    func testZeroFirstIntervalGivesNoHeartRate() throws {
+        let record = try record(HistoricalTestBytes.payload(rrCount: 1, rr1: 0))
+        XCTAssertEqual(record.rrIntervals, [0])
+        XCTAssertNil(record.heartRateFromIntervals, "60000 / 0 is not a heart rate")
     }
 
     /// The golden two-RR night record, byte for byte from the Dec 14

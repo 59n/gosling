@@ -6,8 +6,8 @@
 /// of characteristics under it. The map below is the one every session log
 /// used.
 ///
-/// The console channels (`consoleIn` / `consoleOut`) are internal: the
-/// harness's tests and tools use them, apps never do.
+/// The debug console's output channel (`consoleOut`) is internal: apps get
+/// its text on ``Strap/onConsoleLine``.
 public enum Channel {
     /// The service every 5.0 strap exposes. Scanning filters on it, so
     /// random peripherals never reach your code.
@@ -17,33 +17,37 @@ public enum Channel {
     /// opens every session. Writable.
     public static var commandToStrap: CBUUID { CBUUID(string: "fd4b0002-cce1-4033-93ce-002d5875f58a") }
 
-    /// Strap -> app frames, including the hello reply and every response.
-    /// Notify. This is where the strap talks.
+    /// The hello reply and every other response (notify).
     public static var commandFromStrap: CBUUID { CBUUID(string: "fd4b0003-cce1-4033-93ce-002d5875f58a") }
 
-    /// Events (notify). Part of the protocol table; the current tools do not
-    /// read it.
+    /// Events (notify): on or off the wrist, charging, taps and more. Gosling
+    /// subscribes to it on every connect, and what arrives reaches
+    /// ``Strap/onFrame`` as ``Frame/event``.
     public static var events: CBUUID { CBUUID(string: "fd4b0004-cce1-4033-93ce-002d5875f58a") }
 
-    /// Sensor data (notify): the live stream apps want. Part of the protocol
-    /// table; the live-steps stream (type 0x29) rides this channel.
+    /// Sensor data (notify): history records with their markers, the live
+    /// streams, console lines and most events.
     public static var sensorData: CBUUID { CBUUID(string: "fd4b0005-cce1-4033-93ce-002d5875f58a") }
 
-    /// Diagnostics channel. Observed live: it carries a constant binary stream, present before and after commands.
-    /// Not the data apps want, but it is how you know the link is alive.
+    /// Diagnostics channel (notify). It only speaks when the strap has
+    /// diagnostics waiting: a plain 3-minute capture got nothing at all
+    /// (2026-12-14), so its silence says nothing about the link. What it
+    /// carries is not in the frame format, and Gosling leaves it out.
     public static var memoryFault: CBUUID { CBUUID(string: "fd4b0007-cce1-4033-93ce-002d5875f58a") }
-
-    /// Debug console, input side. Internal, not public API: app builders
-    /// never touch it.
-    static var consoleIn: CBUUID { CBUUID(string: "fd4b0008-cce1-4033-93ce-002d5875f58a") }
 
     /// Debug console, output side. Internal, not public API.
     static var consoleOut: CBUUID { CBUUID(string: "fd4b0009-cce1-4033-93ce-002d5875f58a") }
 
+    /// Every channel of the strap's own service that Gosling subscribes to.
+    static var strapNotifies: Set<CBUUID> {
+        [commandFromStrap, events, sensorData, memoryFault, consoleOut]
+    }
+
     /// The STANDARD Bluetooth Heart Rate service (0x180D), a second GATT
-    /// service the strap exposes next to its own. Live heart rate rides
-    /// HERE, not on the fd4b channels, and it works unbonded, which is why
-    /// live HR arrives even when the strap refuses acknowledged writes.
+    /// service the strap exposes next to its own. Live heart rate rides here
+    /// with nothing armed, and it works unbonded, which is why it arrives even
+    /// when the strap refuses everything on its own service. A second live
+    /// stream rides the fd4b channels, only after ``Strap/armRealtimeHR()``.
     public static var heartRateService: CBUUID { CBUUID(string: "180D") }
 
     /// Heart Rate Measurement (0x2A37): the live bpm + R-R stream, inside

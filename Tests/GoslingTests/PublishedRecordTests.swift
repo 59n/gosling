@@ -38,6 +38,10 @@ final class PublishedRecordTests: XCTestCase {
             let g = try XCTUnwrap(record.gravity)
             XCTAssertEqual((g.x * g.x + g.y * g.y + g.z * g.z).squareRoot(), 1, accuracy: 0.12)
             XCTAssertTrue((0.006...0.336).contains(try XCTUnwrap(record.motionIntensity)))
+            // The light setting, checked against another record: 1792 is one
+            // of the three settings matched to the LED drive in the raw
+            // optical records of 2026-12-29 (drive 1400, offset 0).
+            XCTAssertEqual(record.lightSetting, 1792)
             XCTAssertNil(record.statusBlock)
             XCTAssertEqual(record.blob.count, 163, "the blob is the raw 0x15..0xb7 copy")
         }
@@ -95,6 +99,7 @@ final class PublishedRecordTests: XCTestCase {
         let record = try XCTUnwrap(PublishedRecord(frame: frame))
         XCTAssertEqual(record.filteredEcgSamples, samples)
         XCTAssertEqual(record.blob.count, 200)
+        XCTAssertNil(record.lightSetting, "revision 22 only")
         XCTAssertNotNil(record.statusBlock)
     }
 
@@ -108,6 +113,7 @@ final class PublishedRecordTests: XCTestCase {
         XCTAssertEqual(record.marker, .revision22)
         XCTAssertNil(record.statusBlock)
         XCTAssertNil(record.filteredEcgSamples)
+        XCTAssertEqual(record.lightSetting, 0x7D7C, "blob bytes 124 and 125, frame offset 0x91")
         XCTAssertEqual(record.blob.count, 163)
         XCTAssertEqual(record.blob, blob)
     }

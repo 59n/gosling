@@ -46,7 +46,7 @@ final class HistoricalSubsecondTests: XCTestCase {
     }
 
     /// The strongest attestation: one strap second, several record
-    /// shapes. In the Dec 14 finger capture, every frame of the same
+    /// shapes. In the Dec 15 finger capture, every frame of the same
     /// second, historical (0x12), raw ECG (0x10) or filtered ECG (0x11),
     /// carries the same stamp.
     func testRecordShapesOfOneSecondAgree() throws {

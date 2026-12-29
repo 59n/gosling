@@ -18,7 +18,9 @@ import Foundation
 /// 36-byte 0x29 packets arrived on the data characteristic at **exactly
 /// 1 Hz** (90 packets in 90 s), packet counter climbing 0..89. The step
 /// count at @20 **moved** (8 → 27 while the wearer walked). `0xA0 00` →
-/// reply result 2, stream stopped within a second. The golden fixture
+/// reply result 1 too, stream stopped within a second. (The reply bytes are
+/// `24 03 a0 02 01`: the 02 is the echoed sequence number of the command,
+/// the 01 after it is the result.) The golden fixture
 /// `live-steps-20261215` carries the real frames.
 ///
 /// # Wire layout (frame offsets; verified against the capture above)
@@ -81,22 +83,22 @@ public struct LiveStepsSample: Equatable, Sendable {
     // MARK: - Parsing
 
     /// Parses a 36-byte live-steps packet (type 0x29) from a frame.
-    /// Returns nil when the frame's type is not 0x29 or it is too short.
+    /// Returns nil when the frame's type is not 0x29 or it is shorter than
+    /// 36 bytes, the only size ever captured (323 packets). A shorter packet
+    /// would be a layout nobody has checked, and its last four bytes are the
+    /// CRC32, not data.
     public init?(frame: Frame) {
         let bytes = frame.raw
         guard frame.kind == .liveSteps else { return nil }
-        guard bytes.count >= 23 else { return nil }
+        guard bytes.count >= 36 else { return nil }
         self.packetCounter = Frame.le32(bytes, 10)
         self.unixTime = Frame.le32(bytes, 14)
         self.subsecond = Frame.le16(bytes, 18)
         self.stepCount = Frame.le16(bytes, 20)
         self.status = bytes[22]
 
-        var tail: [UInt8] = [bytes[18], bytes[19]]   // sub-second stamp, kept for shape
-        if bytes.count > 23 {
-            tail += Array(bytes[23..<(bytes.count - 4)])  // zero padding
-        }
-        self.undecodedTail = tail
+        // The sub-second stamp, kept for shape, then the zero padding.
+        self.undecodedTail = [bytes[18], bytes[19]] + bytes[23..<(bytes.count - 4)]
     }
 
     // MARK: - Conveniences

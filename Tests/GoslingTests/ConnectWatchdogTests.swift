@@ -5,7 +5,7 @@ import XCTest
 /// timer it arms): an attempt pending past ``Strap/connectStallTimeout`` is
 /// cancelled and handed to the reconnect loop, a cleared watchdog stays
 /// silent, and a disabled timeout (`0`) never fires. The pure cut itself is
-/// ``ReconnectPolicy.connectStalled``, tested in ReconnectPolicyTests.
+/// ``ReconnectPolicy.stallCheck``, tested in ReconnectPolicyTests.
 @MainActor
 final class ConnectWatchdogTests: XCTestCase {
 
@@ -71,6 +71,26 @@ final class ConnectWatchdogTests: XCTestCase {
         strap.watchdogCancelInFlight = true
         strap.markConnectIssued()
         XCTAssertFalse(strap.watchdogCancelInFlight)
+    }
+
+    /// The timer can fire before the timeout has passed. The watchdog then has
+    /// to wait for the rest: it used to end there, with the attempt pending.
+    func testAnEarlyTimerIsArmedAgain() {
+        let strap = Strap()
+        strap.markConnectIssued()
+        strap.connectWatchdogFired()
+        XCTAssertNotNil(strap.connectIssuedAt, "the attempt is still pending")
+        XCTAssertNotNil(strap.connectWatchdog, "and still watched")
+        strap.clearConnectWatchdog()
+    }
+
+    /// Lowering the timeout counts for the attempt that is already pending.
+    func testAChangedTimeoutTakesEffectMidAttempt() async throws {
+        let strap = Strap()
+        strap.markConnectIssued()
+        strap.connectStallTimeout = 0.1
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertNil(strap.connectIssuedAt, "the old timer would have waited ten minutes")
     }
 
     /// `0` disables the watchdog: an attempt issued with it on stays pending

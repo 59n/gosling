@@ -40,7 +40,7 @@ public struct Frame: Equatable, Sendable {
 
     /// The payload's type byte (offset 8).
     ///
-    /// Commands and responses are the request/reply pair. The other four are
+    /// Commands and responses are the request/reply pair. The other seven are
     /// the strap's spontaneous pushes: it floods notifications of these types
     /// after certain commands (a historical sync, a reboot), and a few arrive
     /// with no provocation at all. The table is checked against every
@@ -55,8 +55,9 @@ public struct Frame: Equatable, Sendable {
         case data = 0x2F
         /// A live sensor sample (0x28, REALTIME_DATA): timestamp, sub-second stamp, heart rate, R-R count and
         /// up to N R-R intervals. The strap pushes these while realtime HR is
-        /// armed. This is where live BPM actually lives on 5/MG; the drain's
-        /// 0x2F packets are history only.
+        /// armed. A second live source: heart rate arrives by default, with
+        /// nothing armed, on the standard 0x2A37 characteristic
+        /// (``Strap/onHeartRate``). The drain's 0x2F packets are history only.
         case realtimeData = 0x28
         /// A live RAW sensor sample (0x2B, "REALTIME_RAW_DATA"): the IMU flood
         /// on our straps (revision 21). See ``RealtimeRawSample``.
@@ -73,7 +74,8 @@ public struct Frame: Equatable, Sendable {
         /// metadata type 1 = burst start, 2 = burst end (carries the
         /// sector:offset the app must ACK), 3 = all data sent.
         case historyEvent = 0x31
-        /// A console log line, ASCII text (0x32). The debug console's voice on the notify channels.
+        /// A console log line, ASCII text (0x32). It arrives on
+        /// ``Channel/sensorData``.
         case consoleLog = 0x32
     }
 
@@ -180,7 +182,8 @@ public struct Frame: Equatable, Sendable {
     }
 
     /// If this frame is a live realtime sample (type 0x28), its parsed shape.
-    /// This is where live BPM lives on 5/MG while realtime HR is armed.
+    /// They arrive only after ``Strap/armRealtimeHR()``; the default live
+    /// heart rate is ``Strap/onHeartRate``, from the standard 0x2A37.
     public var realtimeSample: RealtimeSample? {
         guard kind == .realtimeData else { return nil }
         return RealtimeSample(frame: self)

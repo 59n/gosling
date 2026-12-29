@@ -11,7 +11,7 @@ final class SyntheticFixtureTests: XCTestCase {
     // MARK: - synthetic-historical-record
 
     /// The synthetic night record carries the golden two-RR values:
-    /// HR 58 (duplicated @37), RR 1027/1008 ms, awake and on-wrist.
+    /// HR 58 (duplicated @37), RR 1027/1008 ms, awake with the movement bit set.
     func testSyntheticNightRecordMatchesGoldenValues() throws {
         let fixture = try Fixture.bundled("synthetic-historical-record")
         let frames = fixture.events.compactMap(\.parsedFrame)
@@ -30,7 +30,8 @@ final class SyntheticFixtureTests: XCTestCase {
     }
 
     /// The synthetic no-beat record: HR byte 0 and RR count 0 decode
-    /// to nil heart rate, and its sleep byte 0x00 says off-wrist.
+    /// to nil heart rate, and its sleep byte 0x00 is awake with the
+    /// movement bit clear (bit 0 follows movement, not wear: issue #7).
     func testSyntheticNoBeatRecordDecodesToNil() throws {
         let fixture = try Fixture.bundled("synthetic-historical-record")
         let frames = fixture.events.compactMap(\.parsedFrame)
@@ -59,12 +60,13 @@ final class SyntheticFixtureTests: XCTestCase {
         XCTAssertEqual(record.ppgDeltas.first, 460)
         XCTAssertEqual(record.ppgDeltas[6], -942, "the trough of the pulse")
         XCTAssertEqual(Array(record.undecodedTail.prefix(2)), [0x7A, 0x34],
-                       "the per-burst raw pair 0x347A, little-endian")
+                       "the sub-second stamp 0x347A, little-endian")
+        XCTAssertEqual(record.subsecond, 0x347A, "0.41 s in 32,768ths")
     }
 
-    /// The synthetic burst-1 record carries a different per-burst raw
-    /// pair (0x4000), proving the @19-20 pair is per-burst state.
-    func testSyntheticBurst1ShowsPerBurstRawPair() throws {
+    /// The synthetic burst-1 record carries a different sub-second stamp at
+    /// @19-20 (0x4000, exactly half a second).
+    func testSyntheticBurst1CarriesItsOwnSubsecond() throws {
         let fixture = try Fixture.bundled("synthetic-realtime-ppg")
         let frames = fixture.events.compactMap(\.parsedFrame)
         guard case .realTime(let record)? = frames.last?.dataPacket else {

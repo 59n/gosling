@@ -32,7 +32,7 @@ final class RawEcgRecordTests: XCTestCase {
         XCTAssertEqual(record.frameType, 0x2F)
         XCTAssertEqual(record.subCommand, 0x83)
         XCTAssertEqual(record.sequence, 4_006_905)
-        XCTAssertEqual(record.unixTime, 1_797_300_084)      // Dec 14 2026 evening
+        XCTAssertEqual(record.unixTime, 1_797_300_084)      // 15 Dec 2026 02:01 UTC
         XCTAssertEqual(record.subsecond, 21_626)            // same second's historical record carries it too
         XCTAssertEqual(record.statusBytes, [UInt8](repeatElement(0, count: 9)))
         XCTAssertEqual(record.sampleCount, 0)
@@ -59,7 +59,7 @@ final class RawEcgRecordTests: XCTestCase {
         XCTAssertEqual(Array(record.filledSamples.prefix(5)), [20591, 76328, 88115, 88159, 86061])
         // Zero padding past the count: samples 245..499 are zero.
         XCTAssertTrue(record.samples.suffix(500 - 245).allSatisfy { $0 == 0 })
-        // The unattested tail stays raw, first byte the AFE status byte.
+        // The electrode-contact tail stays raw, first byte its entry count.
         XCTAssertEqual(record.undecodedTail.count, 46)
         XCTAssertEqual(record.undecodedTail.first, 0x0a)
     }
@@ -119,19 +119,37 @@ final class RawEcgRecordTests: XCTestCase {
         XCTAssertEqual(record.samples.count, 500)           // all 500 decode, padding included
     }
 
-    func testShortFrameStillParsesHead() throws {
-        // A frame truncated before the sample region still carries the
-        // head: parse it and check what made it through.
-        var bytes = RawEcgTestBytes.payload()
-        bytes.removeSubrange(0x30..<bytes.count)            // cut mid-samples
-        let padded = bytes
-        let frame = makeTestFrame(payload: padded)
-        guard case .rawEcg(let record)? = frame.dataPacket else {
-            return XCTFail("expected .rawEcg")
+    /// A shorter frame would have its CRC32 read as samples or as the count,
+    /// so it does not decode; a history sync hands it over raw instead.
+    func testShortFrameIsNotDecoded() throws {
+        let full = RawEcgTestBytes.payload()
+        for cut in [0x1A, 0x30, full.count - 4, full.count - 1] {
+            let frame = makeTestFrame(payload: Array(full.prefix(cut)), align: false)
+            XCTAssertNil(RawEcgRecord(frame: frame), "\(frame.raw.count) bytes")
+            XCTAssertNil(frame.dataPacket)
         }
-        XCTAssertEqual(record.sequence, 4_006_961)
-        XCTAssertEqual(record.sampleCount, 245)
-        XCTAssertLessThan(record.samples.count, 500)        // truncated region
+        let whole = makeTestFrame(payload: full, align: false)
+        XCTAssertEqual(whole.raw.count, 1584)
+        XCTAssertNotNil(RawEcgRecord(frame: whole))
+    }
+
+    func testQualityAndContactFlagAreSeparateBytes() throws {
+        // Grade 3 at 0x15, flags 0x0A at 0x16: running, with contact.
+        let held = try XCTUnwrap(RawEcgRecord(frame: makeTestFrame(
+            payload: RawEcgTestBytes.payload(statusFlags: 0x0A03))))
+        XCTAssertEqual(held.signalQualityRaw, 3)
+        XCTAssertEqual(held.flags, 0x0A)
+        XCTAssertTrue(held.electrodeContact)
+        let released = try XCTUnwrap(RawEcgRecord(frame: makeTestFrame(
+            payload: RawEcgTestBytes.payload(statusFlags: 0x0200))))
+        XCTAssertFalse(released.electrodeContact)
+    }
+
+    @available(*, deprecated)
+    func testStatusFlagsStillJoinsTheTwoBytes() throws {
+        let record = try XCTUnwrap(RawEcgRecord(frame: makeTestFrame(
+            payload: RawEcgTestBytes.payload(statusFlags: 0x0A03))))
+        XCTAssertEqual(record.statusFlags, 0x0A03)
     }
 
     func testDataPacketDispatchesMarkerTen() throws {

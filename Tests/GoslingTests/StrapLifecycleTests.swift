@@ -12,7 +12,7 @@ final class StrapLifecycleTests: XCTestCase {
         let strap = Strap()
         XCTAssertEqual(strap.phase, .disconnected)
         XCTAssertEqual(strap.bondState, .unknown,
-                       "the strap works unbonded, but the app cannot know that before the first connect")
+                       "nothing is known about the bond before the first connect")
     }
 
     func testSetPhaseReportsOnceAndIgnoresRepeats() {
@@ -44,7 +44,7 @@ final class StrapLifecycleTests: XCTestCase {
 
         XCTAssertEqual(seen, [.unbonded, .bonded, .unbonded])
         XCTAssertEqual(strap.bondState, .unbonded,
-                       "the measured default: the strap runs unbonded in every capture")
+                       "what every connected link reports: CoreBluetooth has no bond query")
     }
 
     func testHeartRateIsWantedByDefaultAndCanBeSwitchedWithoutALink() {
@@ -125,7 +125,7 @@ final class StrapLifecycleTests: XCTestCase {
     /// and the restored-link mark.
     func testDisconnectClearsThePerLinkState() {
         let strap = Strap()
-        strap.linkUpAt = Date()
+        strap.linkUpAt = .now
         strap.restoredLink = true
         strap.fragmentBuffers[CBUUID(string: "180D")] = FrameAccumulator()
         strap.disconnect()
@@ -148,18 +148,18 @@ final class StrapLifecycleTests: XCTestCase {
     }
 
     /// The per-link receive state the drop path clears: half a frame and
-    /// pending console writes must not leak into the next session. The drop
+    /// waiting commands must not leak into the next session. The drop
     /// callback itself needs a live CBPeripheral, so the clear it calls is
     /// what gets tested here.
     func testClearLinkReceiveStateEmptiesTheBuffers() {
         let strap = Strap()
         strap.fragmentBuffers[CBUUID(string: "FD4B0005-CCE1-4033-93CE-002D5875F58A")] = FrameAccumulator()
-        strap.pendingConsoleWrites = [Data([0x01])]
+        _ = strap.commandWrites.add(Data([0x01]))
         strap.helloSent = true
         strap.clockedThisLink = true
         strap.clearLinkReceiveState()
         XCTAssertTrue(strap.fragmentBuffers.isEmpty)
-        XCTAssertTrue(strap.pendingConsoleWrites.isEmpty)
+        XCTAssertFalse(strap.commandWrites.contains(Data([0x01])))
         XCTAssertFalse(strap.helloSent)
         XCTAssertFalse(strap.clockedThisLink)
     }

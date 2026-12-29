@@ -5,39 +5,14 @@ import Foundation
 /// Split out of `Strap.swift` so the connection type stays readable; these
 /// are all methods of ``Strap`` and read its transport state directly.
 extension Strap {
-    /// Sends console command lines to the strap, batched 8 per write
-    /// (``LinkEtiquette/maxBatchPerWrite``). The harness's own tooling talks
-    /// through this; app builders generally do not need it. Lines carry no
-    /// trailing newline: the batching adds it.
+    /// Arms the strap's second live heart-rate stream (TOGGLE_REALTIME_HR,
+    /// command 3, payload 0x01).
     ///
-    /// The write is acknowledged first; if the strap refuses that write
-    /// type (it does, sometimes, even on a healthy link: the console's
-    /// memory read only ever landed fire-and-forget), `didWriteValueFor`
-    /// retries the same payload without the write response.
-    ///
-    /// - Throws: ``StrapError/notConnected`` when nothing is connected,
-    ///   ``StrapError/silentStrap`` when connected but the console channel
-    ///   never turned up.
-    /// The harness's console plumbing (tests and tools only): writes raw
-    /// console lines the strap echoes. Internal so no app can reach the
-    /// console channel by accident; the curated methods above are the whole
-    /// public surface.
-    func sendConsole(_ lines: [String]) throws {
-        guard let consoleInChar else { throw StrapError.silentStrap }
-        guard let peripheral else { throw StrapError.notConnected }
-        for payload in Console.batchedWrites(from: lines) {
-            pendingConsoleWrites.append(payload)
-            peripheral.writeValue(payload, for: consoleInChar, type: .withResponse)
-        }
-    }
-
-    /// Arms the live heart-rate stream (TOGGLE_REALTIME_HR, command 3, payload 0x01).
-    ///
-    /// 5/MG only: the strap emits live samples only while armed, so arm it
-    /// while something needs live heart rate (and disarm with
-    /// ``disarmRealtimeHR()`` when nothing does). Call this once after a hello lands or the link sits up
-    /// with live BPM stuck at "–" forever. Fire-and-forget like every other command write:
-    /// `didWriteValueFor` retries it if the strap refuses the acknowledged form.
+    /// You do not need it to show a live heart rate: ``onHeartRate`` delivers
+    /// that with nothing armed. This makes the strap also push type-0x28
+    /// frames, which arrive on ``onFrame`` as ``Frame/realtimeSample``, and it
+    /// costs strap battery for as long as it is on. Switch it off with
+    /// ``disarmRealtimeHR()``.
     ///
     /// - Returns: the sequence number assigned to the write, nil when not connected.
     @discardableResult
@@ -46,11 +21,8 @@ extension Strap {
     }
 
     /// Disarms the live heart-rate stream (TOGGLE_REALTIME_HR, command 3,
-    /// payload 0x00): the reverse of ``armRealtimeHR()``. The strap stops
-    /// emitting live samples, which saves strap battery when no screen needs
-    /// the live BPM. Fire-and-forget like every other command write:
-    /// `didWriteValueFor` retries it if the strap refuses the acknowledged
-    /// form.
+    /// payload 0x00): the reverse of ``armRealtimeHR()``. The type-0x28 frames
+    /// stop, which saves strap battery; ``onHeartRate`` keeps delivering.
     ///
     /// - Returns: the sequence number assigned to the write, nil when not connected.
     @discardableResult
@@ -65,8 +37,9 @@ extension Strap {
     /// Every write here is undone by ``stopRawStream()`` or ends on its own
     /// (the offload abort leaves un-acked records on the strap). Two writes
     /// from the original experiment are deliberately left out because they
-    /// change settings that outlive the stream: the wrist selection (123)
-    /// and the raw-save toggle (125). The bisection showed the stream does
+    /// change settings the stream does not own: the wrist selection (123),
+    /// which persists on the strap, and the raw-save toggle (125), where
+    /// nobody measured whether it does. The bisection showed the stream does
     /// not need either (81+106+139+124 streamed on its own).
     public nonisolated static let armSequence: [(command: UInt8, params: [UInt8])] = [
         (81, [0x01]),                    // START_RAW_DATA: must go first
@@ -103,6 +76,9 @@ extension Strap {
     /// (revision 0x01). Fire-and-forget like
     /// every other command write.
     ///
+    /// One of the writes (20) stops a history download, so an open
+    /// ``HistorySync`` ends with ``HistorySync/Event/superseded``.
+    ///
     /// - Parameters:
     ///   - members: the bisection knob. When non-nil, ONLY the listed command
     ///     numbers are sent, in canonical order (see ``armSequence``). nil
@@ -118,6 +94,9 @@ extension Strap {
             let s = send(command: write.command, params: write.params)
             if i == 0 { seq = s }
         }
+        // After the writes: a session started from the old one's last event
+        // must not be stopped by them.
+        if chosen.contains(where: { $0.command == 20 }) { historySession?.giveWay() }
         return seq
     }
 
@@ -147,11 +126,9 @@ extension Strap {
     /// - **Auto-off.** Other reports say the stream stops by itself after
     ///   about 12 hours. Not yet measured here; switch it on again every
     ///   few hours if you need it all day.
-    /// - **Reply result bytes.** Live test saw result 1 for "on" and
-    ///   2 for "off", although 2 means "not yet" in other replies, so do
-    ///   not wait for a 1 after switching off (the console also logs "Live Steps Data On" /
-    ///   "Live Steps Data Off"). Any other payload value, or an empty
-    ///   payload, fails.
+    /// - **Reply.** Both "on" and "off" are answered with result 1
+    ///   (success), checked on the 2026-12-15 capture. Any other payload
+    ///   value, or an empty payload, fails.
     ///
     /// ```swift
     /// strap.toggleLiveSteps(on: true)   // stream starts within a second
@@ -167,46 +144,71 @@ extension Strap {
         send(command: 0xA0, params: [on ? 0x01 : 0x00])
     }
 
-    /// Starts a historical offload session: the strap's stored-memory drain.
+    /// Starts downloading the history stored on the strap.
     ///
-    /// The session runs the whole conversation itself (abort leftover, query
-    /// range, trigger, ack every burst, finish on COMPLETE) and reports on
-    /// ``HistorySync/onEvent``. Starting a second session while one is open
-    /// replaces it: the first is retired (its `retire()`, reported as
-    /// ``HistorySync/Event/superseded``), sends nothing more, and leaves
-    /// its un-acked records on the strap for this one.
-    ///
-    /// A burst carrying frames that fail to parse has its ack refused
-    /// (``HistorySync/Event/burstDamaged``): its records stay on the strap
-    /// and come again in the next session. A burst that stays damaged is
-    /// acked the second time, so the sync cannot block for ever.
+    /// The returned session does the whole conversation with the strap and
+    /// reports on ``HistorySync/onEvent``. Set that right away, in the same
+    /// function:
     ///
     /// ```swift
     /// let session = strap.syncHistory()
-    /// session.onEvent = { event in ... }
+    /// session.onEvent = { event in print(event) }
     /// ```
+    ///
+    /// ``HistorySync`` explains the events, saving before acking, and
+    /// downloading in sittings.
+    ///
+    /// Only one session runs at a time. One that is still open ends with
+    /// ``HistorySync/Event/superseded``, and its un-acked records come again
+    /// in the new one. If its `onEvent` starts a session itself at that
+    /// moment, that session is the one returned here.
+    ///
+    /// Without a connected strap the session ends with
+    /// ``HistorySync/Event/linkDropped`` as soon as the calling code returns
+    /// to the run loop.
     @discardableResult
     public func syncHistory() -> HistorySync {
-        historySession?.retire()
+        historySession?.giveWay()
+        // Giving way cleared historySession. If it is set, the old session's
+        // onEvent called this method.
+        if let open = historySession { return open }
+
         let session = HistorySync { [weak self] command, params in
-            // An ack for the burst position a previous session refused as
-            // damaged clears the memory: that position is acked now (also
-            // via acknowledgeBurst() under holdAcks), undamaged or damaged
-            // but handed over, and the strap can free it.
+            // The refused burst is acked now, so there is nothing to
+            // remember any more.
             if command == 0x17, params == self?.refusedBurstAckParams {
                 self?.refusedBurstAckParams = nil
             }
             self?.send(command: command, params: params)
         }
-        // The refused burst's params ride into this session: the same burst
-        // damaged again is treated normally instead of blocked for ever.
-        session.refusedAckParams = refusedBurstAckParams
-        session.onBurstRefused = { [weak self] params in
+        session.toleratedBurst = refusedBurstAckParams
+        session.onRefusal = { [weak self] params in
             self?.refusedBurstAckParams = params
+        }
+        session.onQuiet = { [weak self, weak session] in
+            self?.flushFragmentBuffers(to: session)
+        }
+        session.onFinished = { [weak self, weak session] in
+            guard let self, self.historySession === session else { return }
+            self.historySession = nil
+            self.sendHeldClock()
         }
         historySession = session
         session.start()
+        if !radio.radioCanWrite {
+            // Nothing was sent. Told a moment later, so that the caller has
+            // set onEvent by then.
+            Task { @MainActor in session.endForLostLink() }
+        }
         return session
+    }
+
+    /// Sends the clock that waited for a history session to end. Runs before the
+    /// session's last event, so a sync started in there comes after it.
+    func sendHeldClock() {
+        guard clockHeld else { return }
+        clockHeld = false
+        setClock()
     }
 
     /// Sets the strap's real-time clock to `date` (SET_CLOCK, cmd 0x0A) and
@@ -216,13 +218,19 @@ extension Strap {
     /// an un-clocked 5.0 refuses to bank sensor data at all. Every connect
     /// does it automatically unless ``autoClockOnHello`` is false. The
     /// 8-byte payload is the hardware-validated 5/MG form.
+    ///
+    /// Don't call it while a history sync runs: that stops the sync's data.
+    ///
+    /// The strap's clock runs from 1970 to early 2106. A `date` outside that
+    /// range, infinite ones included, is set to the nearest end of it, and one
+    /// that is not a number to 1970.
     public func setClock(to date: Date = Date()) {
-        let now = UInt32(max(0, date.timeIntervalSince1970))
-        send(command: 0x0A, params: [
-            UInt8(now & 0xFF), UInt8((now >> 8) & 0xFF),
-            UInt8((now >> 16) & 0xFF), UInt8((now >> 24) & 0xFF),
-            0, 0, 0, 0,
-        ])
+        send(command: 0x0A, params: Self.clockParams(date))
         send(command: 0x0B)
+    }
+
+    /// The SET_CLOCK parameters: unix seconds as u32 LE, then 4 zeros.
+    nonisolated static func clockParams(_ date: Date) -> [UInt8] {
+        Frame.le32Bytes(UInt32(AlarmEncoder.epochMs(date) / 1000)) + [0, 0, 0, 0]
     }
 }

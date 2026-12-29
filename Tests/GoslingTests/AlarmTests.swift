@@ -29,6 +29,21 @@ final class AlarmTests: XCTestCase {
         XCTAssertEqual(post2106.count, 20)
     }
 
+    /// `Int64(_:)` crashes on these, so the date is clamped first.
+    func testDatesNoIntegerCanHoldAreClamped() {
+        func seconds(_ interval: TimeInterval) -> [UInt8] {
+            let ms = AlarmEncoder.epochMs(Date(timeIntervalSince1970: interval))
+            return Array(AlarmEncoder.armPayload(wakeEpochMs: ms)[2..<6])
+        }
+        for huge in [Double.infinity, 1e300, Date.distantFuture.timeIntervalSince1970] {
+            XCTAssertEqual(seconds(huge), [0xFF, 0xFF, 0xFF, 0xFF], "\(huge) saturates at 2106")
+        }
+        for low in [-Double.infinity, -1e300, -5, .nan] {
+            XCTAssertEqual(seconds(low), [0, 0, 0, 0], "\(low) becomes 1970")
+        }
+        XCTAssertEqual(AlarmEncoder.epochMs(Date(timeIntervalSince1970: 86_400.123)), 86_400_123)
+    }
+
     func testAlarmIdIsCarried() {
         let p = AlarmEncoder.armPayload(wakeEpochMs: 0, alarmId: 3)
         XCTAssertEqual(p[1], 3)

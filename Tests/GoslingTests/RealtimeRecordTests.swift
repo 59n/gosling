@@ -8,7 +8,7 @@ final class RealtimeRecordTests: XCTestCase {
     private func record(_ payload: [UInt8]) throws -> RealtimeRecord {
         let frame = makeTestFrame(payload: payload)
         guard case .realTime(let record)? = frame.dataPacket else {
-            throw XCTSkip("not a real-time record")
+            throw WrongShape(expected: "real-time record")
         }
         return record
     }
@@ -63,6 +63,20 @@ final class RealtimeRecordTests: XCTestCase {
         // frame order, nothing invented. Bytes 75-78 are the motion
         // float and are decoded, not shipped raw.
         XCTAssertEqual(record.undecodedTail, [0x7A, 0x34, 0x00, 0x00, 0x00])
+    }
+
+    /// Every byte the decoder does not name is reachable, so an app that
+    /// stores the parsed record loses nothing at the ack.
+    func testEveryUnpinnedByteIsReachable() throws {
+        var payload = RealtimeTestBytes.payload()
+        for (offset, value) in [(10, 0xA0), (79, 0xA1), (80, 0xA2), (81, 0xA3), (82, 0xA4), (83, 0xA5)] {
+            payload[offset - 8] = UInt8(value)
+        }
+        let record = try record(payload)
+        XCTAssertEqual(record.unknownByte10, 0xA0)
+        XCTAssertEqual(record.unknownByte80, 0xA2)
+        XCTAssertEqual(record.unknownByte83, 0xA5)
+        XCTAssertEqual(record.undecodedTail, [0x7A, 0x34, 0xA1, 0xA3, 0xA4], "the tail keeps its old shape")
     }
 
     /// The golden burst-5 record: base 192,456, and the 24 deltas

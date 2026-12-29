@@ -7,7 +7,8 @@ import Foundation
 /// # What this is, and what attests it
 ///
 /// The layout was reported by app610 (issue #8) and checked on 1,385 of
-/// our own records. By app610's account block 0 is green light, block 1
+/// our own records at 25 samples a second, plus 225 stored during ECG
+/// readings (222 at 50 a second, 3 at 25). By app610's account block 0 is green light, block 1
 /// red, block 2 infrared, block 3 a dark reference and block 4 is not
 /// identified; red and infrared normally fill only in short bursts
 /// during sleep, and stay empty otherwise. The colours rest on one strap
@@ -15,8 +16,10 @@ import Foundation
 /// counts, not a blood-oxygen value; for that see
 /// ``HistoricalRecord/sleepSpO2``.
 ///
-/// A strap sends these only while its raw optical data is switched on,
-/// which Gosling does not do. ``HistorySync`` hands them over as
+/// A strap stores these only while its raw data is switched on. In Gosling
+/// that is an ECG reading with ``Strap/setEcgRawSave(on:)`` on (part of
+/// ``Strap/ecgStartPlan(wrist:)``): one optical record a second beside the
+/// raw ECG (225 of each, 2026-12-29). ``HistorySync`` hands them over as
 /// ``HistorySync/Event/unparsedRecord(_:)`` and an app decodes them with
 /// ``init(frame:)``.
 ///
@@ -30,7 +33,7 @@ import Foundation
 /// 15-18   4     Unix seconds (u32)
 /// 19-20   2     Sub-second stamp (u16, 32,768ths of a second)
 /// 21-22   2     Not described in the report (skipped)
-/// 23      1     Sample rate
+/// 23      1     Sample rate: 25 or 50 a second
 /// 24-25   2     Not described in the report (skipped)
 /// 26+     5x422 Five blocks at 26, 448, 870, 1292 and 1714, each one
 ///               ``OpticalRecord/Block``
@@ -47,7 +50,8 @@ public struct OpticalRecord: Equatable, Sendable {
     public let rateFlags: UInt8
 
     /// The record index at frame offsets 11..14 (u32 LE): the strap's
-    /// monotonic lifetime counter, +1 per record of any shape.
+    /// lifetime counter of recorded seconds, the same in every kind of record
+    /// of that second (``DataPacket/recordIndex``).
     public let recordIndex: UInt32
 
     /// Unix seconds at frame offsets 15..18 (u32 LE).
@@ -57,12 +61,20 @@ public struct OpticalRecord: Equatable, Sendable {
     /// 32,768ths-of-a-second field the historical record carries.
     public let subsecond: UInt16
 
-    /// The sample-rate byte at frame offset 23.
+    /// The sample-rate byte at frame offset 23, samples a second: 25 in 1,388
+    /// of our 1,610 records and 50 in 222, all of those from ECG readings.
     public let sampleRate: UInt8
 
     /// The five 422-byte blocks at frame offsets 26, 448, 870, 1292 and
     /// 1714, in frame order. Always five.
     public let blocks: [Block]
+
+    /// The whole frame as the strap sent it, header and checksums included.
+    ///
+    /// The index is the frame offset used in this documentation. It also
+    /// holds what no field shows: bytes 21-22 and 24-25, and the sample slots
+    /// past each block's count.
+    public let rawFrame: [UInt8]
 
     // MARK: - Parsing
 
@@ -75,6 +87,7 @@ public struct OpticalRecord: Equatable, Sendable {
         guard bytes.count >= 2140, bytes[8] == 0x2F, bytes[9] == 0x14 else {
             return nil
         }
+        self.rawFrame = bytes
         self.rateFlags = bytes[10]
         self.recordIndex = Frame.le32(bytes, 11)
         self.unixTime = Frame.le32(bytes, 15)

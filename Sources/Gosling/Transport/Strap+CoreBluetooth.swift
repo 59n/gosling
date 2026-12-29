@@ -65,71 +65,23 @@ extension Strap: CBCentralManagerDelegate {
             // iOS delivers the restoration BEFORE the manager reports
             // poweredOn, and refuses commands sent before that (connect,
             // discovery and scan calls are dropped as API misuse). So only
-            // adopt the peripheral here; centralManagerDidUpdateState
-            // reattaches or reconnects it once Bluetooth is on.
+            // adopt the peripheral here; radioFind() reattaches or
+            // reconnects it once Bluetooth is on.
             p.delegate = self
             wantedPeripheral = p
             setPhase(.connecting)
         }
     }
 
-    /// Takes over a peripheral whose link survived a state restoration:
-    /// the same bookkeeping as ``centralManager(_:didConnect:)``, which
-    /// does not fire for a link that never dropped, plus a reset of the
-    /// per-session buffers. Characteristic discovery re-fires the hello.
-    @MainActor private func reattachRestored(_ p: CBPeripheral) {
-        peripheral = p
-        connectedIdentifier = p.identifier.uuidString
-        clearLinkReceiveState()
-        linkUpAt = Date()
-        // The subscriptions iOS restored can be stale (claiming notifying
-        // while delivering nothing), so this link's subscription pass runs
-        // the off-then-on cycle (NotifyPlan).
-        restoredLink = true
-        deviceInfo = DeviceInfo()   // fresh DIS reading for this link
-        batteryLevel = nil          // fresh battery for this link
-        setPhase(.connected)
-        refreshBond()
-        p.discoverServices(nil)
-    }
-
     /// Bluetooth turned on (or changed state). CoreBluetooth calls this; an app never does.
     ///
-    /// Once Bluetooth is on and ``connect(to:)`` has named a strap, Gosling
-    /// reattaches a restored link, connects a strap iOS already knows, or
-    /// scans for it as a last resort.
+    /// Reports the state on ``onPowerChange``. Once Bluetooth is on and
+    /// ``connect(to:)`` has named a strap, Gosling reattaches a restored link,
+    /// connects a strap iOS already knows, or scans for it as a last resort.
+    /// Any other state ends a live link (`PowerPlan`).
     nonisolated public func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        MainActor.assumeIsolated {
-            guard central.state == .poweredOn, let wanted = wantedIdentifier else { return }
-            // A peripheral adopted from a state restoration (or from an
-            // earlier connect on this manager) comes first: reattach a link
-            // that is still up, connect one that is down.
-            if let adopted = wantedPeripheral, adopted.identifier.uuidString == wanted {
-                switch Self.restoreDecision(
-                    restored: [RestoredStrap(identifier: wanted, isConnected: adopted.state == .connected)],
-                    target: wanted) {
-                case .adoptConnected: reattachRestored(adopted)
-                case .adoptReconnect:
-                    central.connect(adopted)
-                    markConnectIssued()
-                case .ignore: break
-                }
-                return
-            }
-            // A strap this device connected to before is cached by iOS: retrieve
-            // it directly (no scan needed, instant connect). Only scan when the
-            // cache does not know it, and stop the scan the moment it answers.
-            if let uuid = UUID(uuidString: wanted),
-               let cached = central.retrievePeripherals(withIdentifiers: [uuid]).first {
-                wantedPeripheral = cached
-                cached.delegate = self
-                central.connect(cached)
-                markConnectIssued()
-            } else {
-                central.scanForPeripherals(withServices: [Channel.service],
-                                           options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
-            }
-        }
+        let state = central.state
+        MainActor.assumeIsolated { bluetoothChanged(to: state) }
     }
 
     /// A scan found a strap. CoreBluetooth calls this; an app never does.
@@ -147,34 +99,21 @@ extension Strap: CBCentralManagerDelegate {
             central.stopScan()
             wantedPeripheral = peripheral
             peripheral.delegate = self
-            central.connect(peripheral)
-            markConnectIssued()
+            issueConnect()
         }
     }
 
     /// The link came up. CoreBluetooth calls this; an app never does.
     ///
-    /// Gosling resets the per-link state (device info, battery, bond) and
-    /// discovers every service, so the standard heart rate and battery
-    /// services are found next to the strap's own. The link answering also
-    /// clears any watchdog cancel still in flight (`clearConnectWatchdog`).
+    /// Gosling starts from clean per-link state and discovers every service, so
+    /// the standard heart rate and battery services are found next to the
+    /// strap's own.
     nonisolated public func centralManager(_ central: CBCentralManager, didConnect p: CBPeripheral) {
         MainActor.assumeIsolated {
-            clearConnectWatchdog()
+            guard isCurrent(p) else { return }
             peripheral = p
             connectedIdentifier = p.identifier.uuidString
-            linkUpAt = Date()
-            restoredLink = false    // a fresh connect, not a restoration
-            deviceInfo = DeviceInfo()   // fresh DIS reading for this link
-            batteryLevel = nil          // fresh battery for this link
-            setPhase(.connected)
-            refreshBond()
-            // Discover EVERYTHING, not just the fd4b service: asking for
-            // [Channel.service] alone means 180D can never appear in
-            // `p.services` and the 2A37 live-HR branch below goes dead.
-            // Full discovery costs one extra discovery pass per connect and
-            // buys the standard HR channel as a second live-HR path.
-            p.discoverServices(nil)
+            linkCameUp(restored: false)
         }
     }
 
@@ -187,36 +126,8 @@ extension Strap: CBCentralManagerDelegate {
     /// retry is due does the phase become ``ConnectionPhase/failed(_:)``.
     nonisolated public func centralManager(_ central: CBCentralManager, didFailToConnect p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
-            // The stuck-connect watchdog cancels its own pending attempt, and
-            // CoreBluetooth answers that cancel with a failed-connect callback.
-            // It is our cancel, not a strap failure: the watchdog already
-            // re-issued a pending connect, so consume the flag once and
-            // re-issue again (the first connect may have raced the cancel)
-            // instead of logging a drop that never happened. Guarded on no
-            // link having come up, so a genuine failure after a link came
-            // up still goes through the normal retry path below.
-            if ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: watchdogCancelInFlight,
-                                                    linkUp: linkUpAt != nil) {
-                watchdogCancelInFlight = false
-                reissueConnectAfterWatchdogCancel()
-                return
-            }
-            clearConnectWatchdog()
-            let message = error?.localizedDescription ?? "connect failed"
-            onDisconnect?(error)
-            guard ReconnectPolicy.retriesFailedConnect(
-                autoReconnect: autoReconnect,
-                manuallyDisconnected: manuallyDisconnected,
-                reconnectScheduled: reconnectScheduled,
-                hasTarget: (peripheral ?? wantedPeripheral) != nil
-            ) else {
-                setPhase(.failed(message))
-                return
-            }
-            // No link ever came up, so there is no lifetime to measure: the
-            // policy waits the cooldown before the next attempt.
-            onLog?("connect attempt failed (\(message)) — retrying after the cooldown")
-            scheduleReconnect()
+            guard isCurrent(p) else { return }
+            connectFailed(error)
         }
     }
 
@@ -227,206 +138,38 @@ extension Strap: CBCentralManagerDelegate {
     /// ``LinkEtiquette/reconnectCooldown``, otherwise after that cooldown.
     nonisolated public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral p: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
-            // The watchdog's cancel can also answer as a disconnect. As with
-            // `didFailToConnect`, consume the flag once and re-issue instead
-            // of reporting a drop that never happened; a link that came up
-            // falls through to the normal drop handling below.
-            if ReconnectPolicy.isOurWatchdogCancel(cancelInFlight: watchdogCancelInFlight,
-                                                    linkUp: linkUpAt != nil) {
-                watchdogCancelInFlight = false
-                reissueConnectAfterWatchdogCancel()
-                return
-            }
-            clearConnectWatchdog()
-            clearLinkReceiveState()
-            // How long the dropped link was up, so the reconnect policy can
-            // tell a fast-cycle drop (wait the cooldown) from a settled one
-            // (connect at once, it survives suspension).
-            let lifetime = linkUpAt.map { Date().timeIntervalSince($0) }
-            linkUpAt = nil
-            restoredLink = false
-            deviceInfo = nil
-            batteryLevel = nil
-            historySession?.noteLinkDropped()
-            onDisconnect?(error)
-            scheduleReconnect(linkLifetime: lifetime)
+            guard isCurrent(p) else { return }
+            linkDropped(error)
         }
-    }
-
-    /// Schedules the post-drop reconnect: same peripheral object. A link
-    /// that was up at least the measured cooldown reconnects immediately
-    /// with a pending connect (no timeout, survives app suspension); a
-    /// short-lived link (or one that never came up) waits the cooldown
-    /// first. See `ReconnectPolicy`.
-    ///
-    /// The target is the connected peripheral when there is one, else the
-    /// wanted one: a connect that FAILED never set ``peripheral``, so a
-    /// first-connect retry (``didFailToConnect``) leans on
-    /// ``wantedPeripheral``, which every connect path sets before issuing
-    /// the connect.
-    @MainActor private func scheduleReconnect(linkLifetime: TimeInterval? = nil) {
-        guard autoReconnect, !manuallyDisconnected, !reconnectScheduled else {
-            setPhase(.disconnected)
-            return
-        }
-        guard let target = peripheral ?? wantedPeripheral, let manager else {
-            setPhase(.failed("link dropped with no peripheral to reconnect"))
-            return
-        }
-        switch ReconnectPolicy.step(linkLifetime: linkLifetime) {
-        case .connectNow:
-            reconnectScheduled = false
-            // Fresh session: hello re-fires from characteristic discovery.
-            helloSent = false
-            commandWrites.reset()
-            clockedThisLink = false
-            setPhase(.connecting)
-            manager.connect(target)
-            markConnectIssued()
-            if let lifetime = linkLifetime {
-                onLog?("link dropped after \(Int(lifetime))s up: connect left pending, it completes when the strap is back")
-            }
-        case .connectAfter(let wait):
-            reconnectScheduled = true
-            // The generation this reconnect was scheduled at: a disconnect()
-            // bumps it, and the closure below must not act on the fresh
-            // connection connect(to:) then builds (it would reconnect the
-            // old target onto the new manager).
-            let generation = connectionGeneration
-            setPhase(.reconnecting(after: wait))
-            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
-                // Runs on the main queue, the same queue everything here lives
-                // on, so no locking is needed.
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    guard ReconnectPolicy.delayedReconnectMayAct(scheduledGeneration: generation,
-                                                                 currentGeneration: self.connectionGeneration) else {
-                        return
-                    }
-                    self.reconnectScheduled = false
-                    guard self.autoReconnect, !self.manuallyDisconnected else { return }
-                    // Fresh session: hello re-fires from characteristic discovery.
-                    self.helloSent = false
-                    self.commandWrites.reset()
-                    self.clockedThisLink = false
-                    self.setPhase(.connecting)
-                    manager.connect(target)
-                    self.markConnectIssued()
-                }
-            }
-        }
-    }
-}
-
-// MARK: - Stuck-connect watchdog
-
-extension Strap {
-    /// Marks a connect attempt issued and (re)arms the stuck-connect
-    /// watchdog. Every path that calls CoreBluetooth's `connect` goes
-    /// through here (the delegate callbacks and ``scheduleReconnect``
-    /// above); the watchdog fires only while the phase is still
-    /// connecting, cancels the pending attempt and re-issues a fresh
-    /// pending connect at once (see ``connectWatchdogFired``). A pending
-    /// connect has no timeout on iOS (that is what an overnight background
-    /// link needs), but an attempt stuck in a broken handshake held a field
-    /// phone link dead for 2 h 20 min (measured 21 Dec 2026) while the
-    /// strap banked five hours of records. Note this clears
-    /// `watchdogCancelInFlight`: a re-issue sets the flag only after this
-    /// call returns.
-    @MainActor func markConnectIssued() {
-        connectIssuedAt = Date()
-        watchdogCancelInFlight = false
-        connectWatchdog?.invalidate()
-        connectWatchdog = nil
-        let timeout = connectStallTimeout
-        guard timeout > 0 else { return }
-        connectWatchdog = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.connectWatchdogFired() }
-        }
-    }
-
-    /// Ends the watchdog: the attempt answered, failed, dropped or was
-    /// cancelled by the caller. Safe to call at any time.
-    @MainActor func clearConnectWatchdog() {
-        connectIssuedAt = nil
-        connectWatchdog?.invalidate()
-        connectWatchdog = nil
-        watchdogCancelInFlight = false
-    }
-
-    /// The watchdog fired: a connect attempt has been pending
-    /// ``connectStallTimeout`` with no answer. Cancel it and, in the same
-    /// turn, issue a fresh pending connect, never a cooldown wait, which
-    /// would leave nothing pending for iOS to wake the app on if it
-    /// suspended in the interval. With no manager or target there is
-    /// nothing to cancel or re-issue, so the handover keeps the old
-    /// `scheduleReconnect` result.
-    @MainActor private func connectWatchdogFired() {
-        connectWatchdog = nil
-        guard let issuedAt = connectIssuedAt,
-              ReconnectPolicy.connectStalled(pendingFor: Date().timeIntervalSince(issuedAt),
-                                             timeout: connectStallTimeout)
-        else { return }
-        connectIssuedAt = nil
-        onLog?("connect pending \(Int(Date().timeIntervalSince(issuedAt)))s with no answer; cancelling the attempt and re-issuing it at once")
-        guard let target = peripheral ?? wantedPeripheral, let manager else {
-            scheduleReconnect()
-            return
-        }
-        watchdogCancelInFlight = true
-        manager.cancelPeripheralConnection(target)
-        reissueConnectAfterWatchdogCancel()
-        // One use: set here and never by the re-issue itself, so only the first
-        // answer after a cancel skips the cooldown. Set by the re-issue, every
-        // genuine failure after it would reconnect at once, without end.
-        watchdogCancelInFlight = phase == .connecting
-    }
-
-    /// Re-issue the connect after a watchdog cancel, resetting the
-    /// per-session state exactly as the `.connectNow` arm of
-    /// ``scheduleReconnect`` does, and re-arming the watchdog. Leaves the
-    /// cancel flag cleared (``markConnectIssued`` clears it);
-    /// ``connectWatchdogFired`` sets it after this returns. The cooldown guards for
-    /// real drops and genuine failed connects are untouched: those still
-    /// go through ``scheduleReconnect``.
-    @MainActor private func reissueConnectAfterWatchdogCancel() {
-        guard let target = peripheral ?? wantedPeripheral, let manager else {
-            watchdogCancelInFlight = false
-            setPhase(.failed("link dropped with no peripheral to reconnect"))
-            return
-        }
-        guard autoReconnect, !manuallyDisconnected, !reconnectScheduled else {
-            watchdogCancelInFlight = false
-            setPhase(.disconnected)
-            return
-        }
-        reconnectScheduled = false
-        helloSent = false
-        commandWrites.reset()
-        clockedThisLink = false
-        setPhase(.connecting)
-        manager.connect(target)
-        markConnectIssued()
     }
 }
 
 extension Strap: CBPeripheralDelegate {
+    /// Whether a callback is about the strap this connection is for now, and
+    /// not a late one about an earlier peripheral.
+    private func isCurrent(_ p: CBPeripheral) -> Bool {
+        p.identifier == (peripheral ?? wantedPeripheral)?.identifier
+    }
+
     /// The strap's services were discovered. CoreBluetooth calls this; an app never does.
     nonisolated public func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
-            guard error == nil else { return }
+            guard isCurrent(p) else { return }
+            if let error {
+                strapServiceUnusable("service discovery failed: \(error.localizedDescription)")
+                return
+            }
             if let services = p.services {
-                onLog?("services on the strap: \(services.map { Self.channelLabel($0.uuid) }.joined(separator: ", "))")
+                guard log("services on the strap: \(services.map { Self.channelLabel($0.uuid) }.joined(separator: ", "))") else { return }
             }
-            if let service = p.services?.first(with: Channel.service) {
-                p.discoverCharacteristics(nil, for: service)
-            }
+            let strapService = p.services?.first(with: Channel.service)
+            if let strapService { p.discoverCharacteristics(nil, for: strapService) }
             // The live HR stream rides the STANDARD heart-rate service, a
             // separate GATT service on the same peripheral.
             if let hrs = p.services?.first(with: Channel.heartRateService) {
                 p.discoverCharacteristics(nil, for: hrs)
             } else {
-                onLog?("NO heart-rate service (180D) among the strap's services — live HR has no channel")
+                guard log("NO heart-rate service (180D) among the strap's services: live HR has no channel") else { return }
             }
             // The standard Device Information service carries what the strap
             // SAYS it is. Only the five fields we want get discovered; the
@@ -437,7 +180,7 @@ extension Strap: CBPeripheralDelegate {
                      Channel.hardwareRevision, Channel.manufacturerName],
                     for: dis)
             } else {
-                onLog?("NO device information service (180A) among the strap's services — the model falls back to the hello")
+                guard log("NO device information service (180A) among the strap's services: the model falls back to the hello") else { return }
             }
             // The standard Battery service carries the live state of charge.
             // Its one characteristic (Battery Level, 0x2A19) gets discovered;
@@ -445,8 +188,10 @@ extension Strap: CBPeripheralDelegate {
             if let batt = p.services?.first(with: Channel.batteryService) {
                 p.discoverCharacteristics([Channel.batteryLevel], for: batt)
             } else {
-                onLog?("NO battery service (180F) among the strap's services — the battery figure comes only from the hello")
+                guard log("NO battery service (180F) among the strap's services: the battery figure comes only from the hello") else { return }
             }
+            // Last, because it calls out to the app.
+            if strapService == nil { strapServiceUnusable("the strap's own service is missing") }
         }
     }
 
@@ -457,7 +202,16 @@ extension Strap: CBPeripheralDelegate {
     /// characteristic is ready.
     nonisolated public func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         MainActor.assumeIsolated {
-            guard error == nil else { return }
+            guard isCurrent(p) else { return }
+            if let error {
+                let reason = "characteristic discovery failed: \(error.localizedDescription)"
+                if service.uuid == Channel.service {
+                    strapServiceUnusable(reason)
+                } else {
+                    onLog?("\(Self.channelLabel(service.uuid)): \(reason)")
+                }
+                return
+            }
             // The standard HR service carries exactly one thing we want: the
             // Heart Rate Measurement notify. Subscribe and stop; the fd4b
             // service below gets its own pass.
@@ -490,7 +244,7 @@ extension Strap: CBPeripheralDelegate {
             // once now; the value arrives in didUpdateValueFor.
             if service.uuid == Channel.batteryService {
                 for c in service.characteristics ?? [] where c.uuid == Channel.batteryLevel {
-                    subscribe(c, on: p)
+                    guard subscribe(c, on: p) else { return }
                     p.readValue(for: c)
                 }
                 return
@@ -501,19 +255,20 @@ extension Strap: CBPeripheralDelegate {
                     if writeChar == nil { writeChar = c }
                 case Channel.commandFromStrap, Channel.events,
                      Channel.sensorData, Channel.memoryFault:
-                    // The strap talks on ALL FOUR notify characteristics, and a
-                    // given frame's channel is not predictable: hello replies
-                    // ride commandFromStrap, but live sensor streams, events
-                    // and history records can ride any of them. Subscribe to
-                    // all four; the parser drops what is not a frame.
-                    subscribe(c, on: p)
-                case Channel.consoleIn:
-                    consoleInChar = c
+                    // Replies come on commandFromStrap, history and live streams
+                    // on sensorData, events on both events and sensorData. The
+                    // parser goes by the frame's type all the same, never by
+                    // the characteristic.
+                    guard subscribe(c, on: p) else { return }
                 case Channel.consoleOut:
-                    subscribe(c, on: p)
+                    guard subscribe(c, on: p) else { return }
                 default:
                     break
                 }
+            }
+            guard writeChar != nil else {
+                strapServiceUnusable("the strap's command characteristic is missing")
+                return
             }
             sendHelloIfReady()
         }
@@ -521,15 +276,19 @@ extension Strap: CBPeripheralDelegate {
 
     /// A notification or read arrived. CoreBluetooth calls this; an app never does.
     ///
-    /// Standard heart rate and battery values are decoded directly; every
-    /// other notification goes through a ``FrameAccumulator`` and out as
-    /// whole frames.
+    /// What comes on the strap's reply, event and sensor data characteristics
+    /// goes through a ``FrameAccumulator`` and out as whole frames. The
+    /// standard services and the console text are decoded directly, and the
+    /// diagnostics characteristic is left out.
     nonisolated public func peripheral(_ p: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
             // Every notification is also a chance to re-read the bond
             // state: CoreBluetooth gives no dedicated "bond changed"
             // callback, and a bond can complete mid-connection.
+            guard isCurrent(p) else { return }
+            let generation = connectionGeneration
             refreshBond()
+            guard generation == connectionGeneration else { return }
             guard error == nil, let data = characteristic.value else { return }
             // Live HR samples are NOT frames: the standard 0x2A37 payload is
             // a flags byte + bpm + optional R-R intervals. Parse and publish.
@@ -573,25 +332,96 @@ extension Strap: CBPeripheralDelegate {
             // characteristic and emit only complete frames through
             // ``FrameAccumulator``. A lone complete frame still parses
             // through this same path (the buffer holds exactly one frame).
-            var acc = fragmentBuffers[characteristic.uuid] ?? FrameAccumulator()
-            let frames = acc.consume(data)
-            if acc.pending.isEmpty {
-                fragmentBuffers[characteristic.uuid] = nil
-            } else {
-                fragmentBuffers[characteristic.uuid] = acc
-            }
-            for bytes in frames { ingestFrameBytes(bytes) }
-
+            ingestNotification(data, on: characteristic.uuid)
         }
     }
 
+    /// Adds one notification to its characteristic's buffer and passes on
+    /// what came out, damaged bytes included.
+    func ingestNotification(_ data: some Sequence<UInt8>, on channel: CBUUID) {
+        // Diagnostics are not frames (1,648 notifications in our captures, none
+        // of them a frame). In the parser they would count as damage and refuse
+        // healthy history bursts.
+        guard channel != Channel.memoryFault else { return }
+        var buffer = fragmentBuffers[channel] ?? FrameAccumulator()
+        let pieces = buffer.receive(data)
+        fragmentBuffers[channel] = buffer.pending.isEmpty ? nil : buffer
+        passOn(pieces, on: channel, to: historySession)
+    }
+
+    /// Passes on several pieces that arrived together, to the session that was
+    /// open when they did: one started meanwhile, from a callback, has nothing
+    /// to do with them. Stops when the app gives up the link in a callback.
+    private func passOn(_ pieces: [FrameAccumulator.Piece], on channel: CBUUID, to session: HistorySync?) {
+        let generation = connectionGeneration
+        for piece in pieces {
+            passOn(piece.bytes, on: channel, to: session)
+            guard generation == connectionGeneration else { return }
+        }
+    }
+
+    /// Stops waiting for the rest of half-received history frames and passes on
+    /// what their buffers hold.
+    ///
+    /// A buffer with only the first part of another frame (a live sample, say)
+    /// is left alone, because the rest of that is still on its way. So is one
+    /// that holds too little to tell (`FrameAccumulator.Remainder`).
+    ///
+    /// - Parameters:
+    ///   - except: a characteristic to leave alone.
+    ///   - session: the session that hears about it, nil for none.
+    func flushFragmentBuffers(except: CBUUID? = nil, to session: HistorySync?) {
+        for channel in Array(fragmentBuffers.keys) where channel != except {
+            guard var buffer = fragmentBuffers[channel], buffer.remainder == .mayHoldHistory else { continue }
+            fragmentBuffers[channel] = nil
+            passOn(buffer.flush(), on: channel, to: session)
+        }
+    }
+
+    /// Settles the other buffers before a history marker is acted on.
+    private func settleBuffers(before marker: HistoryEvent, on channel: CBUUID?, for session: HistorySync) {
+        if marker.meta == .start {
+            // Whatever the buffers hold at the first START is older than this
+            // download. Half a record of an earlier one would otherwise count
+            // as a loss at the first END.
+            if session.awaitsFirstBurst {
+                flushFragmentBuffers(except: channel, to: nil)
+                _ = freshDoubt(except: channel)
+            }
+            return
+        }
+        // At the end of a burst everything the strap sent before it has
+        // arrived, so half a record in another buffer has lost its rest. The
+        // session must know before it decides on the ack. This
+        // characteristic's own buffer only holds later bytes.
+        flushFragmentBuffers(except: channel, to: session)
+        if freshDoubt(except: channel) { session.takeDoubt() }
+    }
+
+    /// Whether another buffer holds bytes that may be the start of a record.
+    /// The same bytes count once: a stray tail that never grows would refuse
+    /// every burst from then on.
+    private func freshDoubt(except channel: CBUUID?) -> Bool {
+        var found = false
+        for key in Array(fragmentBuffers.keys) where key != channel {
+            if fragmentBuffers[key]?.takeDoubt() == true { found = true }
+        }
+        return found
+    }
+
     /// Parse one complete frame's bytes and publish it (hello callback, or
-    /// ``onFrame``). Split out of ``peripheral(_:didUpdateValueFor:error:)``
-    /// because reassembly now feeds frames here from a buffer. Internal, not
+    /// ``onFrame``). Damaged bytes come through here too and fail the parse.
+    /// Split out of ``peripheral(_:didUpdateValueFor:error:)`` because
+    /// reassembly now feeds frames here from a buffer. Internal, not
     /// private, so the restored-link hello guard can be tested without a
     /// strap: the byte path is the whole thing it needs.
-    func ingestFrameBytes(_ bytes: [UInt8]) {
+    func ingestFrameBytes(_ bytes: [UInt8], on channel: CBUUID? = nil) {
+        passOn(bytes, on: channel, to: historySession)
+    }
+
+    private func passOn(_ bytes: [UInt8], on channel: CBUUID?, to session: HistorySync?) {
         MainActor.assumeIsolated {
+            let generation = connectionGeneration
             guard let frame = Frame(bytes) else {
                 // Silently dropped until now: if the raw stream's frames fail a
                 // CRC, length or routing check they never reach onFrame, and
@@ -604,13 +434,13 @@ extension Strap: CBPeripheralDelegate {
                 }
                 // The open history session hears about the damaged bytes: the
                 // kind of a damaged frame cannot be trusted, so any damaged
-                // frame inside a burst marks that burst damaged and its ack is
-                // refused, keeping the records on the strap (see
-                // `HistorySync.noteDamagedFrame(_:)`). Outside a burst the
-                // session ignores them. A frame whose checksums hold is only
-                // of a type Gosling does not know: nothing was lost.
+                // frame marks its burst damaged and the ack is refused,
+                // keeping the records on the strap (see
+                // `HistorySync.takeDamage(_:)`). A frame whose checksums
+                // hold is only of a type Gosling does not know: nothing was
+                // lost.
                 if !Frame.checksumsHold(bytes) {
-                    historySession?.noteDamagedFrame(bytes)
+                    session?.takeDamage(bytes)
                 }
                 return
             }
@@ -627,91 +457,72 @@ extension Strap: CBPeripheralDelegate {
                 // write. Ignore it: the client hello sent by
                 // sendHelloIfReady() once writeChar is set gets a fresh
                 // reply, which then goes through the normal path.
-                if writeChar == nil {
+                if !radio.radioCanWrite {
                     onLog?("hello arrived before the command channel was ready (restored link); ignoring it, the strap answers the client hello once the channel is up")
                     return
                 }
-                onHello?(hello)
+                guard helloAnswered() else {
+                    onLog?("one more answer to a hello that was sent again; not reported twice")
+                    return
+                }
                 // Clock the strap the moment it has identified itself: an
                 // un-clocked 5.0 discards sensor data instead of banking
-                // it (measured on the test strap). Gated by a flag so an app
+                // it (measured on the test strap). Before onHello, because an
+                // app may start a history sync there and SET_CLOCK in the
+                // middle of one stops its data. Gated by a flag so an app
                 // that wants to control the clock can.
-                if claimAutoClock() { setClock() }
+                if claimAutoClock() {
+                    if historySession == nil {
+                        setClock()
+                        guard generation == connectionGeneration else { return }
+                    } else {
+                        // Started before this answer came: the clock waits
+                        // until it is over (``sendHeldClock()``).
+                        clockHeld = true
+                    }
+                }
+                onHello?(hello)
             } else {
-                historySession?.ingest(frame)
+                if let session, let marker = frame.historyEvent {
+                    settleBuffers(before: marker, on: channel, for: session)
+                }
+                if frame.kind == .response, frame.command == 0x91, frame.response?.result == .success {
+                    // Answered, only not in a form Gosling can read: asking
+                    // again would bring the same.
+                    _ = helloAnswered()
+                    onLog?("a hello reply Gosling cannot read")
+                }
+                session?.take(frame)
+                // The app may have given up the link in one of those callbacks.
+                guard generation == connectionGeneration else { return }
                 onFrame?(frame)
             }
         }
     }
 
     /// Write acknowledgements. A refused acknowledged write is retried
-    /// fire-and-forget, and only the refused one: accepted writes are never
-    /// sent again (issue #3). The strap sometimes rejects the write-response
-    /// type while the link is perfectly fine (measured: the console's memory
-    /// read only ever landed this way, and the dogfood phone's hello write
-    /// too). The refusal itself surfaces on ``onWriteRefusal`` so an app can
-    /// log it.
+    /// fire-and-forget, before the next command goes out, and only the refused
+    /// one: accepted writes are never sent again (issue #3). The strap
+    /// sometimes rejects the write-response type while the link is perfectly
+    /// fine (measured: the dogfood phone's hello write). The refusal itself
+    /// surfaces on ``onWriteRefusal`` so an app can log it.
     nonisolated public func peripheral(_ p: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
-            if let error {
-                onWriteRefusal?(error)
-                onLog?("write REFUSED on \(Self.channelLabel(characteristic.uuid)): \(error.localizedDescription)")
-            } else {
-                onLog?("write acked on \(Self.channelLabel(characteristic.uuid))")
-            }
-            // Consumed first, on every command-channel callback, so the queue stays
-            // in step even while console writes are waiting below.
-            // A refused command write (hello or any command) is retried once,
-            // fire-and-forget, with the write-response-free type the strap
-            // accepts; an accepted write is never sent again (issue #3: the
-            // retry used to re-send the last command on EVERY callback).
-            if characteristic.uuid == Channel.commandToStrap,
-               let retry = commandWrites.completed(refused: error != nil) {
-                p.writeValue(retry, for: characteristic, type: .withoutResponse)
-            }
-            if !pendingConsoleWrites.isEmpty {
-                let payload = pendingConsoleWrites.removeFirst()
-                guard let consoleInChar else { return }
-                p.writeValue(payload, for: consoleInChar, type: .withoutResponse)
-                return
-            }
-        }
-    }
-
-    /// Descriptor writes: the subscribe step for every notify characteristic
-    /// (and the 2A37 live-HR stream). A refused CCCD write means the strap
-    /// never started notifying on that channel, so the refusal surfaces on
-    /// ``onWriteRefusal`` with the characteristic named, so silence on a
-    /// subscribed channel then has a candidate cause in the log.
-    nonisolated public func peripheral(_ p: CBPeripheral, didWriteValueFor descriptor: CBDescriptor, error: Error?) {
-        MainActor.assumeIsolated {
-            guard let error else { return }
-            let name = descriptor.characteristic.map { Self.channelLabel($0.uuid) } ?? "?"
-            onLog?("write refused on \(name)'s descriptor — that channel's notify never started (\(error.localizedDescription))")
-            onWriteRefusal?(error)
+            // The only characteristic Gosling writes to.
+            guard isCurrent(p), characteristic.uuid == Channel.commandToStrap else { return }
+            commandWriteAnswered(error)
         }
     }
 
     /// Notification-state changes: where a subscribe either takes (notify
-    /// started) or fails (the strap refused the CCCD write, e.g. needs an
-    /// encrypted link). Logged because a silent channel needs a candidate
-    /// cause in the log, not a guess.
+    /// started) or fails (the strap refused it, e.g. needs an encrypted
+    /// link). A refusal on the strap's own service surfaces on
+    /// ``onLinkProblem``.
     nonisolated public func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         MainActor.assumeIsolated {
-            let name = Self.channelLabel(characteristic.uuid)
-            if let error {
-                onLog?("notify state for \(name) failed: \(error.localizedDescription)")
-            } else if characteristic.isNotifying {
-                onLog?("notify active on \(name)")
-            }
+            guard isCurrent(p) else { return }
+            subscriptionAnswered(characteristic.uuid, isNotifying: characteristic.isNotifying, error: error)
         }
-    }
-
-    @MainActor private func sendHelloIfReady() {
-        guard !helloSent, let writeChar, let peripheral else { return }
-        helloSent = true
-        commandWrites.sent(Data(Self.clientHello))
-        peripheral.writeValue(Data(Self.clientHello), for: writeChar, type: .withResponse)
     }
 
     /// Brings the live heart-rate subscription in line with
@@ -723,11 +534,11 @@ extension Strap: CBPeripheralDelegate {
                                         hasCharacteristic: heartRateChar != nil)
         guard plan != .leave, let peripheral, let heartRateChar else { return }
         if plan == .subscribe {
-            onLog?("subscribing to live HR (2A37) notify")
+            guard log("subscribing to live HR (2A37) notify") else { return }
             subscribe(heartRateChar, on: peripheral)
         } else {
             // Written even when it does not report notifying: a restored link can claim either.
-            onLog?("live HR (2A37) off: not wanted now")
+            guard log("live HR (2A37) off: not wanted now") else { return }
             peripheral.setNotifyValue(false, for: heartRateChar)
         }
     }
@@ -738,14 +549,18 @@ extension Strap: CBPeripheralDelegate {
     /// characteristic already reports notifying, an off-then-on cycle first
     /// (the restored subscription can be stale: it claims notifying yet
     /// delivers nothing, and a plain re-subscribe on it is a no-op).
-    @MainActor private func subscribe(_ c: CBCharacteristic, on p: CBPeripheral) {
+    ///
+    /// - Returns: false when the app took the connection over in ``onLog``.
+    @discardableResult
+    @MainActor private func subscribe(_ c: CBCharacteristic, on p: CBPeripheral) -> Bool {
         let writes = NotifyPlan.notifyWrites(isNotifying: c.isNotifying, restoredLink: restoredLink)
         if writes.count > 1 {
-            onLog?("re-subscribing \(Self.channelLabel(c.uuid)) after restore")
+            guard log("re-subscribing \(Self.channelLabel(c.uuid)) after restore") else { return false }
         }
         for value in writes {
             p.setNotifyValue(value, for: c)
         }
+        return true
     }
 
     /// Stores one Device Information field into the per-link ``Strap/deviceInfo``
@@ -792,7 +607,7 @@ extension Strap: CBPeripheralDelegate {
     /// diagnostics on ``onLog``. Full UUID strings get redacted by dogfood
     /// apps' log masking, so labels like "live-hr (2A37)" survive into the
     /// strap log where the raw UUID would not.
-    private static func channelLabel(_ uuid: CBUUID) -> String {
+    static func channelLabel(_ uuid: CBUUID) -> String {
         switch uuid.uuidString.uppercased() {
         case "180D": return "hr-service"
         case "2A37": return "live-hr (2A37)"

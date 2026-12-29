@@ -7,7 +7,7 @@ final class HistoricalMotionTests: XCTestCase {
     private func record(_ payload: [UInt8]) throws -> HistoricalRecord {
         let frame = makeTestFrame(payload: payload)
         guard case .historical(let record)? = frame.dataPacket else {
-            throw XCTSkip("not a historical record")
+            throw WrongShape(expected: "historical record")
         }
         return record
     }
@@ -32,6 +32,33 @@ final class HistoricalMotionTests: XCTestCase {
         let record = try record(payload)
         XCTAssertEqual(record.unknownByte10, 130)
         XCTAssertEqual(record.unknownByte32, 128)
+    }
+
+    /// Every named byte reads from its own offset: the payload holds a
+    /// different value in each neighbour.
+    func testStrideLightSettingAndMarkerOffsets() throws {
+        var payload = HistoricalTestBytes.payload(stepCounter: 0x1111)
+        for (offset, value) in [(35, 0x35), (36, 0x90), (59, 109), (60, 0), (61, 0x61),
+                                (75, 0x00), (76, 0x07), (77, 0x77), (78, 0x78), (79, 178), (80, 0x80)] {
+            payload[offset - 8] = UInt8(value)
+        }
+        let record = try record(payload)
+        XCTAssertEqual(record.strideCentiseconds, 109)
+        XCTAssertEqual(record.lightSetting, 1792)
+        XCTAssertEqual(record.spo2BurstMarker, 178)
+        XCTAssertEqual(record.unknownByte36, 0x90)
+        // The raw tail keeps its shape: @75 and @79 are still in it.
+        XCTAssertEqual(Array(record.undecodedTail[15..<20]), [0x00, 0x07, 0x77, 0x78, 178])
+    }
+
+    @available(*, deprecated)
+    func testOldNamesStillReadTheSameBytes() throws {
+        var payload = HistoricalTestBytes.payload()
+        payload[36 - 8] = 0x90
+        payload[59 - 8] = 109
+        let record = try record(payload)
+        XCTAssertEqual(record.unknownWord59, 109)
+        XCTAssertEqual(record.hrQualityFlags, 0x90)
     }
 
     func testActivityClassifiesStillWalkingRunning() throws {

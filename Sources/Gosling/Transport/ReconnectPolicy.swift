@@ -1,4 +1,4 @@
-import Foundation
+@preconcurrency import CoreBluetooth
 
 /// What to do after the link drops: issue the connect at once, or wait out
 /// the cooldown first.
@@ -11,9 +11,14 @@ import Foundation
 /// cooldown (``LinkEtiquette/reconnectCooldown``) still guards the case it
 /// was measured for: a link that drops soon after it came up, the fast-cycle
 /// pattern that gets a dead link accepting writes and answering nothing.
-/// That case happens with the app awake, where the timer does fire. So a
-/// link that was up at least the cooldown reconnects immediately, and a
+/// So a link that was up at least the cooldown reconnects immediately, and a
 /// short-lived link (or one that never came up) waits the cooldown.
+///
+/// That short case also happens in the background: iOS wakes the app for a
+/// link that comes up and drops again within seconds, and suspends it before
+/// the wait is over. `BackgroundHold` asks for the time, and when iOS does not
+/// give all of it the connect goes out early. A link that may be a dead one is
+/// better than a night with nothing pending.
 enum ReconnectPolicy {
     /// The drop response: connect right now, or connect after a wait.
     enum Step: Equatable {
@@ -52,15 +57,23 @@ enum ReconnectPolicy {
         autoReconnect && !manuallyDisconnected && !reconnectScheduled && hasTarget
     }
 
-    /// Whether a pending connect attempt has sat long enough to count as
-    /// stuck: ``elapsed`` seconds pending against a
-    /// ``LinkEtiquette/connectStallTimeout`` that is not disabled.
+    /// What the stuck-connect watchdog does when it looks at a pending attempt.
+    enum StallCheck: Equatable {
+        /// The watchdog is off (a timeout of 0).
+        case never
+        /// Not stuck yet: look again after this many seconds.
+        case again(after: TimeInterval)
+        /// Pending for the whole timeout: cancel and issue it anew.
+        case stalled
+    }
+
+    /// The verdict on an attempt that has been pending for `elapsed` seconds.
     ///
-    /// The stall watchdog arms itself with the timeout and re-checks here
-    /// when it fires, so a host that lowered the timeout mid-attempt still
-    /// gets the shorter cut. Pure, so the cut is testable without a strap.
-    static func connectStalled(pendingFor elapsed: TimeInterval, timeout: TimeInterval) -> Bool {
-        timeout > 0 && elapsed >= timeout
+    /// A timer that fires early (or a timeout that changed meanwhile) asks for
+    /// the remainder, so the watchdog never ends while an attempt is pending.
+    static func stallCheck(pendingFor elapsed: TimeInterval, timeout: TimeInterval) -> StallCheck {
+        guard timeout > 0 else { return .never }
+        return elapsed >= timeout ? .stalled : .again(after: timeout - elapsed)
     }
 
     /// Whether a `didFailToConnect` / `didDisconnectPeripheral` callback is the answer to the
@@ -79,14 +92,56 @@ enum ReconnectPolicy {
     /// `scheduledGeneration` may still act when the strap is now at
     /// `currentGeneration`.
     ///
-    /// `disconnect()` bumps the generation: a reconnect scheduled before a
+    /// `disconnect()`, `connect(to:)` and every new or cancelled cooldown bump
+    /// the generation: a reconnect scheduled before a
     /// deliberate disconnect must not fire into the fresh connection
     /// ``Strap/connect(to:)`` then builds (it would reconnect the old target
     /// onto the new manager). Pure, so the staleness cut is testable
-    /// without a strap; the delayed closure in `Strap.scheduleReconnect`
-    /// is the caller.
+    /// without a strap; `Strap.endCooldown` is the caller.
     static func delayedReconnectMayAct(scheduledGeneration: Int, currentGeneration: Int) -> Bool {
         scheduledGeneration == currentGeneration
+    }
+}
+
+/// What a change of the Bluetooth state means for the connection.
+///
+/// iOS does not promise a disconnect callback for a link that Bluetooth going
+/// off took away, and a pending connect is gone for good, so both are decided
+/// from the state itself.
+enum PowerPlan {
+    enum Action: Equatable {
+        case nothing
+        /// Bluetooth is on and the app wants a link: connect.
+        case connect
+        /// The link went with Bluetooth: treat it as a drop.
+        case dropLink
+        /// Nothing was up, but an attempt or a cooldown was running: forget
+        /// it, and connect when Bluetooth is back.
+        case holdAttempt
+    }
+
+    static func action(state: CBManagerState, linkUp: Bool, wantsLink: Bool, connectPending: Bool) -> Action {
+        if state == .poweredOn {
+            return wantsLink && !linkUp && !connectPending ? .connect : .nothing
+        }
+        guard isDown(state) else { return .nothing }
+        if linkUp { return .dropLink }
+        return wantsLink ? .holdAttempt : .nothing
+    }
+
+    /// Whether Bluetooth is known to be unusable. `.unknown` is only the
+    /// moment before the first report.
+    static func isDown(_ state: CBManagerState) -> Bool {
+        state != .poweredOn && state != .unknown
+    }
+
+    /// The phase to show while the app wants a link and Bluetooth is down.
+    static func waitingPhase(_ state: CBManagerState) -> Strap.ConnectionPhase {
+        switch state {
+        case .unauthorized: return .failed("Bluetooth is not allowed for this app")
+        case .unsupported: return .failed("this device has no usable Bluetooth")
+        default: return .connecting
+        }
     }
 }
 

@@ -15,12 +15,16 @@ layer is testable without hardware. See <doc:WhyGosling>.
 ```swift
 import Gosling
 
+// Keep both alive for as long as you use them, for example as properties of
+// one object: a Strap nobody holds is freed and its link goes with it.
+let strap = Strap()
+strap.onHello = { hello in
+    print(hello.serial, hello.firmware, hello.batteryPercent)
+}
+
 let browser = StrapBrowser()
 browser.onStrapFound = { device in
-    let strap = Strap()
-    strap.onHello = { hello in
-        print(hello.serial, hello.firmware, hello.batteryPercent)
-    }
+    browser.stop()
     strap.connect(to: device.identifier)
 }
 browser.start()
@@ -29,6 +33,10 @@ browser.start()
 The hello handshake fires itself the moment the strap connects. When the
 link drops, the harness reconnects by itself (see ``LinkEtiquette``), and
 the hello fires again on the fresh session.
+
+Commands go out one at a time, and ``Strap/disconnect()`` drops the ones that
+are still waiting. When the last one matters, wait for its reply on
+``Strap/onFrame`` before you disconnect.
 
 ## Get started without one
 

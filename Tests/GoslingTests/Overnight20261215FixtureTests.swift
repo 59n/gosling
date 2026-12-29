@@ -66,7 +66,7 @@ final class Overnight20261215FixtureTests: XCTestCase {
 
     /// The timestamps are the testimony: each record's unix second lands
     /// where the fixture note says it happened, and recordIndex advances
-    /// with time (the strap's monotonic lifetime counter).
+    /// with time (the strap's lifetime counter of seconds).
     func testTimestampsAndRecordIndices() throws {
         let recs = try records()
         let times = recs.map(\.unixTime)

@@ -2,10 +2,11 @@ import XCTest
 @testable import Gosling
 
 /// Builds a frame with correct CRCs the way the strap sends it, with
-/// strap -> app routing. Shared by the record test files.
-func makeTestFrame(payload: [UInt8]) -> Frame {
+/// strap -> app routing. Shared by the record test files. `align: false`
+/// leaves out the padding to 4 bytes, for frames of an exact odd length.
+func makeTestFrame(payload: [UInt8], align: Bool = true) -> Frame {
     var padded = payload
-    let pad = (4 - payload.count % 4) % 4
+    let pad = align ? (4 - payload.count % 4) % 4 : 0
     padded += repeatElement(0x00, count: pad)
     var bytes: [UInt8] = [0xAA, 0x01]
     func le16(_ v: UInt16) -> [UInt8] { [UInt8(v & 0xFF), UInt8(v >> 8)] }
@@ -17,6 +18,11 @@ func makeTestFrame(payload: [UInt8]) -> Frame {
     bytes += le16(UInt16(Frame.crc32(padded) >> 16))
     return Frame(bytes)!
 }
+
+/// Thrown by the record tests' helpers when a frame does not decode as the
+/// shape under test, so a broken decoder fails the test. (An `XCTSkip` here
+/// once made it pass as skipped.)
+struct WrongShape: Error { let expected: String }
 
 /// The facade: one wire type (0x2F), several shapes, one marker byte
 /// tells them apart.

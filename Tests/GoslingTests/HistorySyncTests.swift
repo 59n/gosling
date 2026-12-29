@@ -47,12 +47,47 @@ final class HistorySyncTests: XCTestCase {
         var entries: [(command: UInt8, params: [UInt8])] = []
     }
 
-    private func makeSession() -> (HistorySync, SentLog) {
+    private func makeSession(time: FakeTime? = nil) -> (HistorySync, SentLog) {
         let log = SentLog()
-        let session = HistorySync { command, params in
-            log.entries.append((command, params))
+        var watch = SilenceWatch()
+        if let time {
+            watch.now = { time.now }
+            watch.after = { time.plan(after: $0, $1) }
         }
+        let session = HistorySync(send: { command, params in
+            log.entries.append((command, params))
+        }, watch: watch)
         return (session, log)
+    }
+
+    /// A clock that only moves when a test moves it.
+    @MainActor private final class FakeTime {
+        private(set) var now: TimeInterval = 1_000
+        private var planned: [(due: TimeInterval, action: @MainActor () -> Void)] = []
+
+        func plan(after delay: TimeInterval, _ action: @escaping @MainActor () -> Void) {
+            planned.append((now + delay, action))
+        }
+
+        /// Lets time pass with every timer firing when it is due.
+        func pass(_ seconds: TimeInterval) {
+            let end = now + seconds
+            while let next = planned.indices.min(by: { planned[$0].due < planned[$1].due }),
+                  planned[next].due <= end {
+                let timer = planned.remove(at: next)
+                now = max(now, timer.due)
+                timer.action()
+            }
+            now = end
+        }
+
+        /// The process sleeps: the timers that came due fire afterwards.
+        func sleep(_ seconds: TimeInterval) {
+            now += seconds
+            let late = planned.filter { $0.due <= now }
+            planned.removeAll { $0.due <= now }
+            for timer in late { timer.action() }
+        }
     }
 
     func testStartSendsTheThreeStepRitual() {
@@ -72,11 +107,11 @@ final class HistorySyncTests: XCTestCase {
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
 
-        session.ingest(makeFrame(payload: [0x31, 0x06, 0x01, 0x06, 0x1d, 0x6b, 0x47]))
-        session.ingest(recordFrame())
-        session.ingest(recordFrame())
-        session.ingest(endFrame())
-        session.ingest(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
+        session.take(makeFrame(payload: [0x31, 0x06, 0x01, 0x06, 0x1d, 0x6b, 0x47]))
+        session.take(recordFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
+        session.take(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
 
         XCTAssertEqual(events.count, 5)
         guard case .burstStart = events[0] else { XCTFail("expected burstStart"); return }
@@ -98,9 +133,9 @@ final class HistorySyncTests: XCTestCase {
     func testFinishedSessionIgnoresLateFrames() {
         let (session, log) = makeSession()
         session.start()
-        session.ingest(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
+        session.take(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
         let before = log.entries.count
-        session.ingest(recordFrame())
+        session.take(recordFrame())
         XCTAssertEqual(log.entries.count, before, "a finished session writes nothing more")
     }
 
@@ -112,40 +147,58 @@ final class HistorySyncTests: XCTestCase {
         session.abort()
         XCTAssertEqual(session.finished, true)
         XCTAssertEqual(log.entries.last?.command, 0x14, "abort tells the strap to stop")
-        session.ingest(recordFrame())
+        session.take(recordFrame())
         XCTAssertEqual(session.recordCount, 0, "frames after the abort are ignored")
         XCTAssertEqual(dropped, false)
     }
 
-    func testStopAfterRecordsEndsTheSessionAtTheCap() {
+    /// The cap ends the session at the end of the burst it is reached in,
+    /// after the ack. Stopping in the middle would leave the burst un-acked,
+    /// and a cap below the burst size would then never get anywhere.
+    func testStopAfterRecordsFinishesAndAcksTheBurst() {
         let (session, log) = makeSession()
         session.start()
         session.stopAfterRecords = 2
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
 
-        session.ingest(recordFrame())                     // 1st: under the cap
-        session.ingest(recordFrame())                     // 2nd: hits the cap
-        XCTAssertEqual(session.recordCount, 2)
-        XCTAssertTrue(session.finished)
-        XCTAssertEqual(log.entries.last?.command, 0x14,
-                       "the cap stops the session with the same abort abort() uses")
-        guard case .complete(let n)? = events.last else { XCTFail("expected complete"); return }
-        XCTAssertEqual(n, 2)
+        session.take(startFrame())
+        for _ in 0..<3 { session.take(recordFrame()) }
+        XCTAssertFalse(session.finished, "the cap does not cut the burst off")
+        XCTAssertEqual(log.entries.count, 3)
+        session.take(endFrame())
 
-        session.ingest(recordFrame())                     // late frames ignored
-        XCTAssertEqual(session.recordCount, 2)
+        XCTAssertTrue(session.finished)
+        XCTAssertEqual(log.entries.map(\.command), [0x14, 0x22, 0x16, 0x17, 0x14],
+                       "the burst is acked, then the download is stopped")
+        XCTAssertEqual(session.recordCount, 3, "past the cap, by less than one burst")
+        XCTAssertEqual(Array(events.suffix(2)), [.burstEnd, .complete(records: 3)])
+
+        session.take(recordFrame())                     // late frames ignored
+        XCTAssertEqual(session.recordCount, 3)
+    }
+
+    func testCapNotReachedAtABurstEndGoesOn() {
+        let (session, log) = makeSession()
+        session.start()
+        session.stopAfterRecords = 2
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
+        XCTAssertFalse(session.finished)
+        XCTAssertEqual(log.entries.last?.command, 0x17)
     }
 
     func testNoCapDrainsEverything() {
         let (session, _) = makeSession()
         session.start()
+        session.take(startFrame())
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
-        for _ in 0..<5 { session.ingest(recordFrame()) }
-        session.ingest(endFrame())
+        for _ in 0..<5 { session.take(recordFrame()) }
+        session.take(endFrame())
         XCTAssertFalse(session.finished, "without stopAfterRecords the END, not a cap, finishes it")
-        session.ingest(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
+        session.take(makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47]))
         guard case .complete = events.last else { XCTFail("expected complete from the END"); return }
     }
 
@@ -154,7 +207,7 @@ final class HistorySyncTests: XCTestCase {
         session.start()
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
-        session.noteLinkDropped()
+        session.endForLostLink()
         XCTAssertEqual(events.count, 1)
         guard case .linkDropped = events[0] else { XCTFail("expected linkDropped"); return }
         XCTAssertEqual(session.finished, true)
@@ -168,10 +221,11 @@ final class HistorySyncTests: XCTestCase {
         let (session, log) = makeSession()
         session.holdAcks = true
         session.start()
+        session.take(startFrame())
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
-        session.ingest(recordFrame())
-        session.ingest(endFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
         XCTAssertEqual(log.entries.count, 3, "no ack before the app confirms")
         XCTAssertTrue(session.hasPendingAck)
         guard case .burstEnd? = events.last else { XCTFail("expected burstEnd"); return }
@@ -188,7 +242,8 @@ final class HistorySyncTests: XCTestCase {
     func testDefaultAcksAtOnceAndHasNothingToAcknowledge() {
         let (session, log) = makeSession()
         session.start()
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.take(endFrame())
         XCTAssertEqual(log.entries.last?.command, 0x17)
         XCTAssertEqual(log.entries.last?.params, expectedAck)
         XCTAssertFalse(session.hasPendingAck)
@@ -200,7 +255,8 @@ final class HistorySyncTests: XCTestCase {
         let (session, log) = makeSession()
         session.holdAcks = true
         session.start()
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.take(endFrame())
         session.abort()
         XCTAssertFalse(session.hasPendingAck)
         XCTAssertFalse(session.acknowledgeBurst(), "no ack after an abort")
@@ -211,23 +267,31 @@ final class HistorySyncTests: XCTestCase {
         let (session, log) = makeSession()
         session.holdAcks = true
         session.start()
-        session.ingest(endFrame())
-        session.noteLinkDropped()
+        session.take(startFrame())
+        session.take(endFrame())
+        session.endForLostLink()
         XCTAssertFalse(session.acknowledgeBurst(), "no ack on a link that is gone")
         XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
     }
 
-    func testHeldAckIsDroppedAtTheRecordCap() {
+    /// With holdAcks the cap waits for the app's ack.
+    func testCapWaitsForTheHeldAck() {
         let (session, log) = makeSession()
         session.holdAcks = true
-        session.stopAfterRecords = 2
+        session.stopAfterRecords = 1
         session.start()
-        session.ingest(recordFrame())
-        session.ingest(endFrame())
-        session.ingest(recordFrame())                     // the cap aborts
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
+        XCTAssertFalse(session.finished, "the app has not saved the burst yet")
+        XCTAssertTrue(session.hasPendingAck)
+
+        XCTAssertTrue(session.acknowledgeBurst())
+        XCTAssertEqual(log.entries.map(\.command), [0x14, 0x22, 0x16, 0x17, 0x14])
         XCTAssertTrue(session.finished)
-        XCTAssertFalse(session.acknowledgeBurst())
-        XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
+        XCTAssertEqual(events.last, .complete(records: 1))
     }
 
     // MARK: unparsed records: never dropped silently
@@ -239,13 +303,14 @@ final class HistorySyncTests: XCTestCase {
     func testUnknownRecordTypeIsHandedOverNotDropped() {
         let (session, log) = makeSession()
         session.start()
+        session.take(startFrame())
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
 
         // Type 0x2F, marker 0x14: none of 0x12/0x1a/0x11/0x16/0x10, so the
         // data-packet parse fails and the session must still report it.
-        session.ingest(makeFrame(payload: [0x2F, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]))
-        session.ingest(endFrame())
+        session.take(makeFrame(payload: [0x2F, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]))
+        session.take(endFrame())
 
         XCTAssertEqual(session.unparsedRecordCount, 1)
         XCTAssertEqual(session.recordCount, 0, "an unparsed record is not a parsed record")
@@ -260,36 +325,37 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertEqual(acks[0].params, expectedAck)
     }
 
-    // MARK: retire: a newer session replaces this one
+    // MARK: giveWay: a newer session replaces this one
 
-    func testRetireReportsSupersededOnceAndSendsNothing() {
+    func testGiveWayReportsSupersededOnceAndSendsNothing() {
         let (session, log) = makeSession()
         session.start()
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
         let afterStart = log.entries.count
 
-        session.retire()
+        session.giveWay()
         XCTAssertTrue(session.finished)
         XCTAssertEqual(events.count, 1)
         guard case .superseded = events[0] else { XCTFail("expected superseded"); return }
-        XCTAssertEqual(log.entries.count, afterStart, "retire sends no command: the new session's start() aborts first")
+        XCTAssertEqual(log.entries.count, afterStart, "giveWay sends no command: the new session's start() aborts first")
 
-        session.retire()                                 // a finished session ignores it
+        session.giveWay()                                 // a finished session ignores it
         XCTAssertEqual(events.count, 1, "superseded fires exactly once")
-        session.ingest(recordFrame())                    // late frames ignored
+        session.take(recordFrame())                    // late frames ignored
         XCTAssertEqual(session.recordCount, 0)
         XCTAssertEqual(session.unparsedRecordCount, 0)
     }
 
-    func testRetireDropsTheHeldAck() {
+    func testGiveWayDropsTheHeldAck() {
         let (session, log) = makeSession()
         session.holdAcks = true
         session.start()
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.take(endFrame())
         XCTAssertTrue(session.hasPendingAck)
 
-        session.retire()
+        session.giveWay()
         XCTAssertFalse(session.hasPendingAck)
         XCTAssertFalse(session.acknowledgeBurst(), "no ack after the session was superseded")
         XCTAssertFalse(log.entries.contains { $0.command == 0x17 }, "the held ack never goes out")
@@ -322,10 +388,10 @@ final class HistorySyncTests: XCTestCase {
         session.onEvent = { events.append($0) }
         let damaged = damagedFrameBytes()
 
-        session.ingest(startFrame())
-        session.ingest(recordFrame())
-        session.noteDamagedFrame(damaged)
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.takeDamage(damaged)
+        session.take(endFrame())
 
         XCTAssertFalse(log.entries.contains { $0.command == 0x17 },
                        "a damaged burst is never acked")
@@ -346,23 +412,23 @@ final class HistorySyncTests: XCTestCase {
         let (first, firstLog) = makeSession()
         first.start()
         var refused: [UInt8]?
-        first.onBurstRefused = { refused = $0 }
+        first.onRefusal = { refused = $0 }
         let damaged = damagedFrameBytes()
-        first.ingest(startFrame())
-        first.noteDamagedFrame(damaged)
-        first.ingest(endFrame())
+        first.take(startFrame())
+        first.takeDamage(damaged)
+        first.take(endFrame())
         XCTAssertTrue(first.finished)
         XCTAssertFalse(firstLog.entries.contains { $0.command == 0x17 })
         XCTAssertEqual(refused, expectedAck, "the refused params go to Strap")
 
         let (second, secondLog) = makeSession()
-        second.refusedAckParams = refused
+        second.toleratedBurst = refused
         second.start()
         var events: [HistorySync.Event] = []
         second.onEvent = { events.append($0) }
-        second.ingest(startFrame())
-        second.noteDamagedFrame(damaged)
-        second.ingest(endFrame())
+        second.take(startFrame())
+        second.takeDamage(damaged)
+        second.take(endFrame())
 
         XCTAssertEqual(secondLog.entries.filter { $0.command == 0x17 }.first?.params, expectedAck)
         XCTAssertTrue(events.contains(.burstEnd))
@@ -374,35 +440,37 @@ final class HistorySyncTests: XCTestCase {
     /// params must not distort an undamaged burst.
     func testCleanResendOfTheRefusedBurstIsAcked() {
         let (session, log) = makeSession()
-        session.refusedAckParams = expectedAck
+        session.toleratedBurst = expectedAck
         session.start()
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
 
-        session.ingest(startFrame())
-        session.ingest(recordFrame())
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
 
         XCTAssertEqual(log.entries.filter { $0.command == 0x17 }.first?.params, expectedAck)
         XCTAssertTrue(events.contains(.burstEnd))
         XCTAssertFalse(session.finished)
     }
 
-    /// A damaged frame outside a burst is ignored: it marks nothing, reports
-    /// nothing, and the next burst acks as normal.
-    func testDamagedFrameOutsideABurstIsIgnored() {
+    /// Damage before the first START may have held that START up.
+    func testDamageBeforeTheFirstStartRefusesTheFirstBurst() {
         let (session, log) = makeSession()
         session.start()
+        var refused: [[UInt8]] = []
+        session.onRefusal = { refused.append($0) }
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
 
-        session.noteDamagedFrame(damagedFrameBytes())
-        XCTAssertEqual(events, [], "outside a burst the damaged bytes mark nothing")
+        session.takeDamage(damagedFrameBytes())
+        XCTAssertEqual(events, [], "left over, so not reported")
 
-        session.ingest(startFrame())
-        session.ingest(endFrame())
-        XCTAssertEqual(log.entries.filter { $0.command == 0x17 }.first?.params, expectedAck)
-        XCTAssertTrue(events.contains(.burstEnd))
+        session.take(startFrame())
+        session.take(endFrame())
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 }, "the START may have come late")
+        XCTAssertEqual(events, [.burstStart, .burstDamaged])
+        XCTAssertEqual(refused, [], "nothing was handed over, so the burst is not tolerated next time")
     }
 
     /// With holdAcks a damaged burst is refused without holding an ack: no
@@ -411,9 +479,9 @@ final class HistorySyncTests: XCTestCase {
         let (session, log) = makeSession()
         session.holdAcks = true
         session.start()
-        session.ingest(startFrame())
-        session.noteDamagedFrame(damagedFrameBytes())
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.takeDamage(damagedFrameBytes())
+        session.take(endFrame())
 
         XCTAssertTrue(session.finished)
         XCTAssertFalse(session.hasPendingAck, "no ack, held or otherwise")
@@ -426,11 +494,11 @@ final class HistorySyncTests: XCTestCase {
     func testHoldAcksHoldsTheAckedSecondDamage() {
         let (session, log) = makeSession()
         session.holdAcks = true
-        session.refusedAckParams = expectedAck
+        session.toleratedBurst = expectedAck
         session.start()
-        session.ingest(startFrame())
-        session.noteDamagedFrame(damagedFrameBytes())
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.takeDamage(damagedFrameBytes())
+        session.take(endFrame())
 
         XCTAssertTrue(session.hasPendingAck, "the second damage is treated normally: the ack is held")
         XCTAssertTrue(session.acknowledgeBurst())
@@ -438,17 +506,459 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertEqual(log.entries.last?.params, expectedAck)
     }
 
-    /// The damaged flag resets at each START: a damage in one burst does not
-    /// carry into the next burst's END.
-    func testDamagedFlagResetsAtEachStart() {
+    /// A second START does not wipe out a loss seen before it.
+    func testDamageStaysOnRecordOverASecondStart() {
         let (session, log) = makeSession()
         session.start()
-        session.ingest(startFrame())
-        session.noteDamagedFrame(damagedFrameBytes())
-        session.ingest(startFrame())          // a new burst: the flag resets
-        session.ingest(endFrame())
+        session.take(startFrame())
+        session.takeDamage(damagedFrameBytes())
+        session.take(startFrame())          // may have been held up behind the damage
+        session.take(endFrame())
+        XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
+        XCTAssertTrue(session.finished)
+    }
 
-        XCTAssertEqual(log.entries.filter { $0.command == 0x17 }.first?.params, expectedAck,
-                       "the damage marked the first burst; the second acks as normal")
+    func testDamageBeforeTheFirstStartIsNotCompleteHistory() {
+        let (session, _) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.takeDamage(damagedFrameBytes())
+        session.take(startFrame())
+        session.take(completeFrame())
+        XCTAssertEqual(events.last, .burstDamaged)
+    }
+
+    func testDamageAndDoubtTogetherAreRemembered() {
+        let (session, _) = makeSession()
+        var refused: [[UInt8]] = []
+        session.onRefusal = { refused.append($0) }
+        session.start()
+        session.take(startFrame())
+        session.takeDamage(damagedFrameBytes())
+        session.takeDoubt()
+        session.take(endFrame())
+        XCTAssertEqual(refused, [expectedAck])
+    }
+
+    func testDoubtAtTheEndOfHistoryRefuses() {
+        let (session, _) = makeSession()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.start()
+        session.take(startFrame())
+        session.takeDoubt()
+        session.take(completeFrame())
+        XCTAssertEqual(events.last, .burstDamaged)
+    }
+
+    /// Refused out of doubt only: never tolerated, because no bytes of it were
+    /// handed over.
+    func testDoubtIsNeverTolerated() {
+        for _ in 0..<2 {
+            let (session, log) = makeSession()
+            session.toleratedBurst = expectedAck
+            var refused: [[UInt8]] = []
+            session.onRefusal = { refused.append($0) }
+            session.start()
+            session.take(startFrame())
+            session.takeDoubt()
+            session.take(endFrame())
+            XCTAssertTrue(session.finished)
+            XCTAssertFalse(log.entries.contains { $0.command == 0x17 })
+            XCTAssertEqual(refused, [])
+        }
+    }
+
+    // MARK: an END without its START
+
+    private func completeFrame() -> Frame {
+        makeFrame(payload: [0x31, 0x08, 0x03, 0x06, 0x1d, 0x6b, 0x47])
+    }
+
+    private func acks(_ log: SentLog) -> [[UInt8]] {
+        log.entries.filter { $0.command == 0x17 }.map(\.params)
+    }
+
+    /// Records and an END still in flight from an earlier download: the
+    /// session did not see the whole burst, so an ack would free records the
+    /// app never got.
+    func testLeftoverBurstBeforeTheFirstStartIsNotAcked() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+
+        session.take(recordFrame())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log), [])
+        XCTAssertEqual(events, [], "its records come again in a burst of their own")
+        XCTAssertEqual(session.recordCount, 0)
+        XCTAssertFalse(session.finished)
+
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log), [expectedAck], "the session's own burst is acked")
+        XCTAssertEqual(session.recordCount, 1)
+    }
+
+    /// After a first burst a missing START can only have been lost.
+    func testLostStartRefusesTheBurst() {
+        let (session, log) = makeSession()
+        session.start()
+        session.take(startFrame())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log).count, 1)
+
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        var refused: [UInt8]?
+        session.onRefusal = { refused = $0 }
+        session.take(recordFrame())
+        session.take(endFrame())
+
+        XCTAssertEqual(acks(log).count, 1, "no second ack")
+        XCTAssertEqual(log.entries.last?.command, 0x14)
+        XCTAssertNil(refused, "no damaged bytes were handed over, so it is not tolerated next time")
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events.last, .burstDamaged)
+    }
+
+    /// Damage between an END and the next START belongs to the next burst.
+    func testDamageBetweenBurstsRefusesTheNextOne() {
+        let (session, log) = makeSession()
+        session.start()
+        session.take(startFrame())
+        session.take(endFrame())
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        let damaged = damagedFrameBytes()
+
+        session.takeDamage(damaged)
+        session.take(startFrame())
+        session.take(endFrame())
+
+        XCTAssertEqual(events, [.damagedFrame(damaged), .burstStart, .burstDamaged])
+        XCTAssertEqual(acks(log).count, 1)
+    }
+
+    /// An accepted damaged burst leaves no mark on the one after it.
+    func testAcceptedDamageDoesNotCarryOver() {
+        let (session, log) = makeSession()
+        session.toleratedBurst = expectedAck
+        session.start()
+        session.take(startFrame())
+        session.takeDamage(damagedFrameBytes())
+        session.take(endFrame())
+        session.toleratedBurst = nil
+        session.take(startFrame())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log).count, 2)
+        XCTAssertFalse(session.finished)
+    }
+
+    // MARK: END markers without a position
+
+    /// 32 bytes: one short of the offset field. Read carelessly, the CRC32
+    /// would end up in the ack.
+    func testShortEndHasNoAckParamsAndIsNeverAcked() throws {
+        let short = makeFrame(payload: [0x31, 0x07, 0x02, 0x06, 0x1d, 0x6b, 0x47,
+                                        0, 0, 0, 0, 0, 0, 0x1c, 0x10, 0, 0, 0x21, 0, 0])
+        XCTAssertEqual(short.raw.count, 32)
+        let marker = try XCTUnwrap(short.historyEvent)
+        XCTAssertEqual(marker.meta, .end)
+        XCTAssertNil(marker.ackParams)
+
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.take(startFrame())
+        session.take(short)
+        XCTAssertEqual(acks(log), [])
+        XCTAssertEqual(events, [.burstStart, .burstDamaged])
+        XCTAssertFalse(session.hasPendingAck)
+    }
+
+    // MARK: COMPLETE
+
+    func testCompleteWaitsForTheHeldAck() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
+        session.take(completeFrame())
+        XCTAssertFalse(session.finished, "the last burst can still be acked")
+        XCTAssertTrue(session.acknowledgeBurst())
+        XCTAssertTrue(session.finished)
+        XCTAssertEqual(acks(log), [expectedAck])
+        XCTAssertEqual(log.entries.last?.command, 0x17)
+    }
+
+    func testCompleteInsideADamagedBurstIsNotSuccess() {
+        let (session, _) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.take(startFrame())
+        session.takeDamage(damagedFrameBytes()) // the END, say
+        session.take(completeFrame())
+        XCTAssertEqual(events.last, .burstDamaged)
+    }
+
+    // MARK: calls from inside onEvent
+
+    func testAbortFromBurstEndSendsNoAck() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { [unowned session] event in
+            events.append(event)
+            if event == .burstEnd { session.abort() }
+        }
+        session.take(startFrame())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log), [])
+        XCTAssertEqual(events, [.burstStart, .burstEnd])
+    }
+
+    func testAcknowledgeFromBurstEndAcksOnce() {
+        for hold in [false, true] {
+            let (session, log) = makeSession()
+            session.holdAcks = hold
+            session.stopAfterRecords = 0
+            session.start()
+            var events: [HistorySync.Event] = []
+            session.onEvent = { [unowned session] event in
+                events.append(event)
+                if event == .burstEnd { XCTAssertTrue(session.acknowledgeBurst()) }
+            }
+            session.take(startFrame())
+            session.take(endFrame())
+            XCTAssertEqual(acks(log), [expectedAck])
+            XCTAssertEqual(events, [.burstStart, .burstEnd, .complete(records: 0)], "one end only")
+        }
+    }
+
+    func testAbortFromARecordIgnoresTheRestOfTheBurst() {
+        let (session, log) = makeSession()
+        session.start()
+        session.onEvent = { [unowned session] event in
+            if case .record = event { session.abort() }
+        }
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
+        XCTAssertEqual(session.recordCount, 1)
+        XCTAssertEqual(acks(log), [])
+    }
+
+    // MARK: a strap that goes quiet
+
+    func testSilenceEndsTheSessionAsStalled() {
+        let time = FakeTime()
+        let (session, log) = makeSession(time: time)
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+
+        time.pass(29)
+        XCTAssertFalse(session.finished)
+        time.pass(7)
+        XCTAssertEqual(events, [.stalled])
+        XCTAssertTrue(session.finished)
+        XCTAssertEqual(log.entries.last?.command, 0x14)
+        XCTAssertEqual(acks(log), [])
+
+        time.pass(100)
+        XCTAssertEqual(events.count, 1)
+    }
+
+    func testRecordsKeepTheSessionAliveAndOtherFramesDoNot() {
+        let time = FakeTime()
+        let (session, _) = makeSession(time: time)
+        session.start()
+        session.take(startFrame())
+        for _ in 0..<10 {
+            time.pass(20)
+            session.take(recordFrame())
+        }
+        XCTAssertFalse(session.finished)
+        for _ in 0..<4 {
+            time.pass(10)
+            session.take(makeFrame(payload: [0x30, 0, 0, 0, 0, 0, 0, 0]))
+        }
+        XCTAssertTrue(session.finished, "live events are not history")
+    }
+
+    func testAHeldAckIsNoStall() {
+        let time = FakeTime()
+        let (session, _) = makeSession(time: time)
+        session.holdAcks = true
+        session.start()
+        session.take(startFrame())
+        session.take(endFrame())
+        time.pass(3_600)
+        XCTAssertFalse(session.finished, "the strap waits for the app here")
+        XCTAssertTrue(session.acknowledgeBurst())
+        time.pass(29)
+        XCTAssertFalse(session.finished, "the count starts at the ack")
+        time.pass(7)
+        XCTAssertTrue(session.finished)
+    }
+
+    func testSleepIsNoStall() {
+        let time = FakeTime()
+        let (session, _) = makeSession(time: time)
+        session.start()
+        session.take(startFrame())
+        time.pass(27)
+        time.sleep(3_600)
+        XCTAssertFalse(session.finished, "history may be waiting to be delivered")
+        session.take(recordFrame())
+        time.pass(29)
+        XCTAssertFalse(session.finished)
+        time.pass(7)
+        XCTAssertTrue(session.finished, "awake and quiet again")
+    }
+
+    /// Frames stuck in Strap's buffers are asked for before giving up.
+    func testQuietHookCanBringTheSessionBack() {
+        let time = FakeTime()
+        let (session, _) = makeSession(time: time)
+        session.start()
+        var asked = 0
+        session.onQuiet = { [unowned session] in
+            asked += 1
+            if asked == 1 { session.take(self.startFrame()) }
+        }
+        time.pass(33)
+        XCTAssertGreaterThan(asked, 1)
+        XCTAssertFalse(session.finished, "the START it brought counts")
+    }
+
+    /// A check that comes only a little late, by a short sleep or a busy
+    /// app, is left out as well, and does not add to the count.
+    func testALateCheckIsNotCountedAsSilence() {
+        let time = FakeTime()
+        let (session, _) = makeSession(time: time)
+        session.start()
+        time.pass(27)                       // five quiet checks, the next one decides
+        time.sleep(5)                       // due after 3 s, comes 2 s late
+        XCTAssertFalse(session.finished, "a late check says nothing about the strap")
+        time.pass(4.9)
+        XCTAssertFalse(session.finished)
+        time.pass(0.2)
+        XCTAssertTrue(session.finished, "the next one in time does")
+    }
+
+    func testDamagedBytesAreASignOfLife() {
+        let time = FakeTime()
+        let (session, _) = makeSession(time: time)
+        session.start()
+        session.take(startFrame())
+        for _ in 0..<10 {
+            time.pass(20)
+            session.takeDamage(damagedFrameBytes())
+        }
+        XCTAssertFalse(session.finished, "bytes arrive, so the strap is not silent")
+    }
+
+    func testAnswersToTheRequestAreASignOfLife() {
+        for (command, alive) in [(0x22, true), (0x16, true), (0x03, false)] as [(UInt8, Bool)] {
+            let time = FakeTime()
+            let (session, _) = makeSession(time: time)
+            session.start()
+            for _ in 0..<4 {
+                time.pass(20)
+                session.take(makeFrame(payload: [0x24, 0x01, command, 0x01, 0x02]))
+            }
+            XCTAssertEqual(session.finished, !alive, "command \(command)")
+        }
+    }
+
+    // MARK: the same END again
+
+    /// The strap missed the ack: the records are saved, so it is sent again.
+    func testARepeatedEndIsAckedAgain() {
+        let (session, log) = makeSession()
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.take(startFrame())
+        session.take(recordFrame())
+        session.take(endFrame())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log), [expectedAck, expectedAck])
+        XCTAssertEqual(events.last, .burstEnd)
+        XCTAssertEqual(events.count, 3, "the app hears of the burst once")
+        XCTAssertFalse(session.finished)
+    }
+
+    func testARepeatedEndWhileTheAckIsHeldIsIgnored() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        session.take(startFrame())
+        session.take(endFrame())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log), [], "the app has not saved it yet")
+        XCTAssertTrue(session.hasPendingAck)
+        XCTAssertTrue(session.acknowledgeBurst())
+        XCTAssertEqual(acks(log), [expectedAck])
+    }
+
+    func testARepeatedEndAfterALossIsRefused() {
+        let (session, log) = makeSession()
+        session.start()
+        session.take(startFrame())
+        session.take(endFrame())
+        session.takeDamage(damagedFrameBytes())
+        session.take(endFrame())
+        XCTAssertEqual(acks(log).count, 1)
+        XCTAssertTrue(session.finished)
+    }
+
+    func testAStrapThatOnlyRepeatsItsEndStalls() {
+        let time = FakeTime()
+        let (session, _) = makeSession(time: time)
+        session.start()
+        session.take(startFrame())
+        session.take(endFrame())
+        for _ in 0..<8 {
+            time.pass(5)
+            session.take(endFrame())
+        }
+        XCTAssertTrue(session.finished)
+    }
+
+    /// The app's ack for the first burst must not free the second.
+    func testADifferentEndWhileAnAckIsHeldRefuses() {
+        let (session, log) = makeSession()
+        session.holdAcks = true
+        session.start()
+        var events: [HistorySync.Event] = []
+        session.onEvent = { events.append($0) }
+        session.take(startFrame())
+        session.take(endFrame())
+        session.take(startFrame())
+        session.take(makeFrame(payload: [0x31, 0x09, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                         0x1d, 0x10, 0, 0, 0x22, 0, 0, 0, 0, 0, 0]))
+        XCTAssertEqual(events.last, .burstDamaged)
+        XCTAssertFalse(session.acknowledgeBurst())
+        XCTAssertEqual(acks(log), [])
+    }
+
+    /// The real clock and timer, with a short limit.
+    func testStallWithTheRealTimer() {
+        let session = HistorySync(send: { _, _ in }, watch: SilenceWatch(limit: 0.6))
+        let stalled = expectation(description: "stalled")
+        session.onEvent = { if $0 == .stalled { stalled.fulfill() } }
+        session.start()
+        wait(for: [stalled], timeout: 30)
     }
 }

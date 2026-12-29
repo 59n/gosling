@@ -121,6 +121,16 @@ public enum AlarmEncoder {
             + (buzz.crescendo ? [0x01] : [])
     }
 
+    /// Milliseconds since 1970 for ``armPayload(wakeEpochMs:alarmId:buzz:)``,
+    /// clamped to what the wire can carry (1970 to early 2106). Converting an
+    /// infinite or huge `Date` straight to an integer would crash the app.
+    /// Not-a-number has no time at all and gives 1970.
+    static func epochMs(_ date: Date) -> Int64 {
+        let ms = (date.timeIntervalSince1970 * 1000).rounded()
+        guard !ms.isNaN else { return 0 }
+        return Int64(min(max(ms, 0), Double(UInt32.max) * 1000 + 999))
+    }
+
     /// The REVISION_2 disarm body: `[0x02, 0xFF]`.
     public static func disarmPayload() -> [UInt8] { [0x02, 0xFF] }
 
@@ -137,11 +147,12 @@ extension Strap {
     /// behavior has not been shown to repeat, so keep a backup alarm for anything critical.
     ///
     /// `buzz` picks how it buzzes (``AlarmBuzz``); the default is the captured wake.
-    /// `date` defaults to now, so always pass the wake time.
+    /// `date` defaults to now, so always pass the wake time. A date before 1970
+    /// or after early 2106 is clamped to that range, infinite ones included.
     @discardableResult
     public func armAlarm(at date: Date = Date(), alarmId: UInt8 = 1, buzz: AlarmBuzz = .standard) -> UInt8? {
         send(command: AlarmOpcode.arm,
-             params: AlarmEncoder.armPayload(wakeEpochMs: Int64((date.timeIntervalSince1970 * 1000).rounded()),
+             params: AlarmEncoder.armPayload(wakeEpochMs: AlarmEncoder.epochMs(date),
                                              alarmId: alarmId, buzz: buzz))
     }
 

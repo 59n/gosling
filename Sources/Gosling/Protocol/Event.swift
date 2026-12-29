@@ -17,7 +17,7 @@ import Foundation
 /// 9       1     Sequence: the strap's own counter (unrelated to ours)
 /// 10-11   2     Event code (LE u16)
 /// 12-15   4     Timestamp (LE u32, unix seconds)
-/// 16-17   2     Event-packet counter (LE u16, the strap's running count)
+/// 16-17   2     Sub-second stamp (LE u16, 32,768ths of a second)
 /// 18-19   2     Body length (LE u16)
 /// 20+     N     Event body, code-specific
 /// ..      4     CRC (LE u32, after the body)
@@ -39,6 +39,16 @@ public struct EventPacket: Equatable, Sendable {
     /// - **0x03 Battery level** - a periodic status push (20-byte body);
     ///   its first three fields decode as state of charge x10, millivolts
     ///   and a charge bit across 19 live bodies.
+    /// - **0x07 Charging started** / **0x08 Charging stopped** - the strap
+    ///   itself, on a battery pack (empty bodies; five starts and four
+    ///   stops on 2026-12-29, one pair from plugging the pack into USB).
+    /// - **0x0e Double tap** - the wearer tapping the strap twice (empty
+    ///   body). Five single taps gave no event, and double taps at five cues
+    ///   gave one each, plus one just before the first (2026-12-29).
+    /// - **0x15 Pack attached** / **0x16 Pack removed** - 0x16 comes 5 to 6 s
+    ///   after the 0x08 (empty bodies).
+    /// - **0x6d Battery pack** - the pack's address, name and charge, see
+    ///   `Protocol.md`.
     /// - **0x09 On-body** / **0x0a Off-body** - the worn/removed signal
     ///   (empty bodies).
     /// - **0x0b Connected** / **0x0c Disconnected** - arrive as pairs across
@@ -49,6 +59,9 @@ public struct EventPacket: Equatable, Sendable {
     ///   10-minute spacing with an incrementing body counter (12-byte
     ///   body).
     /// - **0x24** - seen once next to a sensor reset (empty body).
+    /// - **0x39 Strap alarm fired** (57), then **0x3c Haptics fired** (60) -
+    ///   the armed alarm going off, one captured wake on an MG. **0x3a** (58)
+    ///   is named for an alarm run by the app; see ``AlarmOpcode``.
     /// - **0x6e Charge status snapshot** - posted 3s after every 0x1d tick
     ///   (8-byte body).
     /// - **0x74** and **0x78** - each seen live; bodies kept raw.
@@ -62,26 +75,35 @@ public struct EventPacket: Equatable, Sendable {
     /// 12-15. Verified against capture times in all 15 samples.
     public let timestamp: UInt32
 
-    /// The strap's running event-packet counter (LE u16 at offsets 16-17).
-    /// It climbs across a session; the 0x09 captures showed values from
-    /// 7536 to 25231 while the body stayed empty.
-    public let counter: UInt16
+    /// The sub-second part of ``timestamp``, in 32,768ths of a second (LE u16
+    /// at offsets 16-17): the same stamp as ``HistoricalRecord/subsecond``.
+    ///
+    /// In all 2,150 events checked it is below 32,768 and on the same
+    /// hundredths grid, and adding it to the timestamp cuts the spread
+    /// against arrival times from 0.25 s to 0.08 s.
+    public let subsecond: UInt16
 
-    /// The code-specific body, after the counter and body-length fields
+    /// The sub-second stamp's old name, from when it was read as a running
+    /// event counter.
+    @available(*, deprecated, renamed: "subsecond")
+    public var counter: UInt16 { subsecond }
+
+    /// The code-specific body, after the sub-second and body-length fields
     /// (offset 20, up to the trailing CRC). Kept raw until the codes are
     /// named.
     public let body: [UInt8]
 
     /// Parses an event from a type-0x30 ``Frame``. Returns nil when the
-    /// frame is too short to carry the header (type, seq, code, timestamp,
-    /// counter, body length).
+    /// frame is of another type, or shorter than 24 bytes: the header (type, seq, code, timestamp,
+    /// sub-second stamp, body length) ends at offset 20 and the CRC32 takes
+    /// the last four.
     public init?(frame: Frame) {
         let bytes = frame.raw
-        guard bytes.count >= 20 else { return nil }
+        guard frame.kind == .event, bytes.count >= 24 else { return nil }
         self.seq = bytes[9]
         self.code = UInt16(bytes[10]) | UInt16(bytes[11]) << 8
         self.timestamp = Frame.le32(bytes, 12)
-        self.counter = UInt16(bytes[16]) | UInt16(bytes[17]) << 8
+        self.subsecond = UInt16(bytes[16]) | UInt16(bytes[17]) << 8
         self.body = Array(bytes[20..<(bytes.count - 4)])
     }
 

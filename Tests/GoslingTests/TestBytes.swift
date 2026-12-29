@@ -110,7 +110,8 @@ enum RealtimeTestBytes {
 /// made-up-but-plausible values in the layout PublishedRecord's doc
 /// comment describes.
 enum PublishedTestBytes {
-    /// A 232-byte filtered-ECG record payload (frame offsets 8..239).
+    /// A 228-byte filtered-ECG record payload (frame offsets 8..235; with
+    /// the CRC32 the frame is the captured 240 bytes).
     /// The two padding bytes at frame offsets 0xea..0xeb stay zero,
     /// as in every captured frame.
     static func filteredEcgPayload(
@@ -124,7 +125,7 @@ enum PublishedTestBytes {
         leadingWord: UInt16 = 0x1234,
         samples: [Int16]? = nil
     ) -> [UInt8] {
-        var p = [UInt8](repeatElement(0, count: 232))
+        var p = [UInt8](repeatElement(0, count: 228))
         func put32(_ v: UInt32, _ off: Int) {
             for i in 0..<4 { p[off - 8 + i] = UInt8((v >> (8 * UInt32(i))) & 0xFF) }
         }
@@ -147,7 +148,8 @@ enum PublishedTestBytes {
         return p
     }
 
-    /// A 180-byte revision-22 record payload (frame offsets 8..187).
+    /// A 176-byte revision-22 record payload (frame offsets 8..183; with
+    /// the CRC32 the frame is the captured 188 bytes).
     static func revision22Payload(
         frameType: UInt8 = 0x2F,
         subCommand: UInt8 = 1,
@@ -156,7 +158,7 @@ enum PublishedTestBytes {
         headWordC: UInt16 = 0x0016,
         blob: [UInt8]? = nil
     ) -> [UInt8] {
-        var p = [UInt8](repeatElement(0, count: 180))
+        var p = [UInt8](repeatElement(0, count: 176))
         func put32(_ v: UInt32, _ off: Int) {
             for i in 0..<4 { p[off - 8 + i] = UInt8((v >> (8 * UInt32(i))) & 0xFF) }
         }
@@ -181,8 +183,8 @@ enum PublishedTestBytes {
 /// (sequence 4006961, sample count 245, sub-command 0x83); a test that
 /// overrides one field is overriding one known-good value.
 enum RawEcgTestBytes {
-    /// A 1576-byte raw-ECG record payload (frame offsets 8..1583):
-    /// the full 0x630-byte frame minus the 8-byte transport header.
+    /// A 1572-byte raw-ECG record payload (frame offsets 8..1579): the
+    /// full 0x630-byte frame minus the 8-byte header and the CRC32.
     /// The 500-sample region packs each sample as 3 bytes, 18-bit
     /// signed [top-2][mid][low], and zero-pads past ``sampleCount``.
     static func payload(
@@ -196,7 +198,7 @@ enum RawEcgTestBytes {
         sampleCount: UInt16 = 245,
         samples: [Int32]? = nil
     ) -> [UInt8] {
-        var p = [UInt8](repeatElement(0, count: 1576))
+        var p = [UInt8](repeatElement(0, count: 1572))
         func put32(_ v: UInt32, _ off: Int) {
             for i in 0..<4 { p[off - 8 + i] = UInt8((v >> (8 * UInt32(i))) & 0xFF) }
         }

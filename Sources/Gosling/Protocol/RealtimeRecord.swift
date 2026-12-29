@@ -27,16 +27,16 @@ import Foundation
 /// ```
 /// 8        1     Type = 0x2F
 /// 9        1     Marker = 0x1a
-/// 11-14    4     Record index (u32 LE, monotonic lifetime counter)
+/// 10       1     Raw byte (unpinned)
+/// 11-14    4     Record index (u32 LE, lifetime counter of seconds)
 /// 15-18    4     Unix seconds (u32 LE)
 /// 19-20    2     Sub-second stamp (u16 LE, 32,768ths of a second)
 /// 21-22    2     Burst index (u16 LE, per-burst counter)
 /// 23-26    4     PPG base code (i32 LE, absolute optical ADC code)
 /// 27-74    48    24 PPG deltas (i16 LE); absolute sample i+1 = base + running sum
 /// 75-78    4     Motion intensity (Float32 LE, same as the historical record's @41)
-/// 79       1     Raw byte (unpinned)
-/// 81       1     Raw byte (unpinned)
-/// 82       1     Raw byte (unpinned)
+/// 79-83    5     Raw bytes (unpinned; 79-80 may be the light setting,
+///                see UNKNOWNS.md)
 /// 84-87    4     Frame CRC32 (handled by ``Frame``)
 /// ```
 ///
@@ -45,10 +45,9 @@ import Foundation
 public struct RealtimeRecord: Equatable, Sendable {
     // MARK: - Attested fields
 
-    /// The strap's monotonic lifetime record counter, u32 LE at frame
-    /// offset 11: the same counter the historical records carry, +1 per
-    /// record regardless of kind. Attested: the captures' values interleave
-    /// monotonically with the historical records' indices.
+    /// The strap's lifetime counter of recorded seconds, u32 LE at frame
+    /// offset 11. The historical record of the same second carries the same
+    /// value (``DataPacket/recordIndex``).
     public let recordIndex: UInt32
 
     /// When this burst happened: unix seconds, u32 LE at frame offset 15.
@@ -95,11 +94,36 @@ public struct RealtimeRecord: Equatable, Sendable {
 
     // MARK: - The rest, raw
 
+    /// The whole frame as the strap sent it, header and checksums included.
+    ///
+    /// The index is the frame offset used in this documentation. Store it
+    /// beside the decoded fields: once a burst is acked, the strap may drop
+    /// the record.
+    public let rawFrame: [UInt8]
+
+    /// The byte at frame offset 10, raw, where the other stored records carry
+    /// their sub-command byte. Meaning open.
+    public let unknownByte10: UInt8
+
+    /// The byte at frame offset 80, raw. Meaning open, and not padding: it is
+    /// non-zero in real captures. It is not in ``undecodedTail``, but it is in
+    /// ``rawFrame``.
+    public let unknownByte80: UInt8
+
+    /// The byte at frame offset 83, raw, the last one before the CRC32.
+    /// Meaning open. It is not in ``undecodedTail`` either.
+    public let unknownByte83: UInt8
+
     /// The bytes with no attested meaning, in frame order: ``subsecond`` as
     /// it arrived (@19-20, kept so stored tails keep their shape), and the raw
     /// bytes at @79, @81 and @82. Bytes 75-78 are ``motionIntensity``
-    /// and are decoded, not shipped raw.
-    public let undecodedTail: [UInt8]
+    /// and are decoded, not shipped raw. Bytes @10, @80 and @83 have their own
+    /// properties (``unknownByte10``, ``unknownByte80``, ``unknownByte83``),
+    /// so tails stored by older versions keep the same five bytes.
+    public var undecodedTail: [UInt8] {
+        Array(rawFrame[19..<21])          // sub-second stamp, kept for shape
+            + [rawFrame[79], rawFrame[81], rawFrame[82]]
+    }
 
     // MARK: - Parsing
 
@@ -113,6 +137,7 @@ public struct RealtimeRecord: Equatable, Sendable {
         self.unixTime = Frame.le32(bytes, 15)
 
         guard bytes.count >= 88 else { return nil }
+        self.rawFrame = bytes
         self.burstIndex = Frame.le16(bytes, 21)
         self.subsecond = Frame.le16(bytes, 19)
         self.ppgBaseCode = Int32(bitPattern: Frame.le32(bytes, 23))
@@ -123,10 +148,9 @@ public struct RealtimeRecord: Equatable, Sendable {
         self.ppgDeltas = deltas
         self.motionIntensity = Float(bitPattern: Frame.le32(bytes, 75))
 
-        var tail: [UInt8] = []
-        tail += Array(bytes[19..<21])     // sub-second stamp, kept for shape
-        tail += [bytes[79], bytes[81], bytes[82]]
-        self.undecodedTail = tail
+        self.unknownByte10 = bytes[10]
+        self.unknownByte80 = bytes[80]
+        self.unknownByte83 = bytes[83]
     }
 
     // MARK: - Conveniences

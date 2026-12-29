@@ -1,3 +1,4 @@
+import CoreBluetooth
 import XCTest
 @testable import Gosling
 
@@ -104,28 +105,46 @@ final class ReconnectPolicyTests: XCTestCase {
                        .connectAfter(LinkEtiquette.reconnectCooldown))
     }
 
-    // MARK: ReconnectPolicy.connectStalled (the stuck-connect watchdog)
+    // MARK: ReconnectPolicy.stallCheck (the stuck-connect watchdog)
 
     /// The stall cut: an attempt pending at or past the timeout is stuck.
     /// The field case (21 Dec 2026): one attempt sat 2 h 20 min pending in a
     /// broken handshake before CoreBluetooth errored it.
     func testStalledConnectAtOrPastTheTimeout() {
-        XCTAssertTrue(ReconnectPolicy.connectStalled(pendingFor: 600, timeout: 600),
-                      "exactly the timeout counts as stuck")
-        XCTAssertTrue(ReconnectPolicy.connectStalled(pendingFor: 8400, timeout: 600))
+        XCTAssertEqual(ReconnectPolicy.stallCheck(pendingFor: 600, timeout: 600), .stalled,
+                       "exactly the timeout counts as stuck")
+        XCTAssertEqual(ReconnectPolicy.stallCheck(pendingFor: 8400, timeout: 600), .stalled)
     }
 
-    /// A pending attempt under the timeout is the overnight feature, not a
-    /// fault: iOS holds it and it completes when the strap is back.
-    func testPendingConnectUnderTheTimeoutIsNotStalled() {
-        XCTAssertFalse(ReconnectPolicy.connectStalled(pendingFor: 599.9, timeout: 600))
-        XCTAssertFalse(ReconnectPolicy.connectStalled(pendingFor: 5, timeout: 600))
+    /// Under the timeout the attempt goes on, and the watchdog looks again
+    /// when the rest has passed. It used to end there.
+    func testPendingConnectUnderTheTimeoutAsksForTheRest() {
+        XCTAssertEqual(ReconnectPolicy.stallCheck(pendingFor: 5, timeout: 600), .again(after: 595))
     }
 
     /// A host that disables the watchdog (`0`) never stalls: the overnight
     /// pending connect is then held forever, as before the watchdog.
     func testZeroTimeoutDisablesTheStallCut() {
-        XCTAssertFalse(ReconnectPolicy.connectStalled(pendingFor: 100_000, timeout: 0))
+        XCTAssertEqual(ReconnectPolicy.stallCheck(pendingFor: 100_000, timeout: 0), .never)
+    }
+
+    // MARK: PowerPlan
+
+    func testBluetoothOnConnectsOnlyWhatIsWantedAndNotUnderWay() {
+        XCTAssertEqual(PowerPlan.action(state: .poweredOn, linkUp: false, wantsLink: true, connectPending: false), .connect)
+        XCTAssertEqual(PowerPlan.action(state: .poweredOn, linkUp: false, wantsLink: false, connectPending: false), .nothing)
+        XCTAssertEqual(PowerPlan.action(state: .poweredOn, linkUp: true, wantsLink: true, connectPending: false), .nothing)
+        XCTAssertEqual(PowerPlan.action(state: .poweredOn, linkUp: false, wantsLink: true, connectPending: true), .nothing)
+    }
+
+    func testBluetoothGoneDropsALinkAndHoldsAnAttempt() {
+        for state in [CBManagerState.poweredOff, .resetting, .unauthorized, .unsupported] {
+            XCTAssertEqual(PowerPlan.action(state: state, linkUp: true, wantsLink: true, connectPending: false), .dropLink)
+            XCTAssertEqual(PowerPlan.action(state: state, linkUp: false, wantsLink: true, connectPending: true), .holdAttempt)
+            XCTAssertEqual(PowerPlan.action(state: state, linkUp: false, wantsLink: false, connectPending: false), .nothing)
+        }
+        XCTAssertEqual(PowerPlan.action(state: .unknown, linkUp: true, wantsLink: true, connectPending: false), .nothing,
+                       "unknown is only the moment before the first report")
     }
 
     // MARK: ReconnectPolicy.isOurWatchdogCancel

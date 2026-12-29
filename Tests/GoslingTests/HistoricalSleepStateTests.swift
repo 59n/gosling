@@ -8,7 +8,7 @@ final class HistoricalSleepStateTests: XCTestCase {
     private func record(_ sleepByte: UInt8) throws -> HistoricalRecord.SleepState {
         let frame = makeTestFrame(payload: HistoricalTestBytes.payload(sleepByte: sleepByte))
         guard case .historical(let record)? = frame.dataPacket else {
-            throw XCTSkip("not a historical record")
+            throw WrongShape(expected: "historical record")
         }
         return record.sleepState
     }

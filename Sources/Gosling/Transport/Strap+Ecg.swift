@@ -28,8 +28,8 @@ extension Strap {
 
     /// Tells the strap which wrist it is worn on (command 123).
     ///
-    /// The only ECG write that persists on the strap; everything else in
-    /// this file is per-session. Reversible by sending the other wrist.
+    /// The one ECG write known to persist on the strap. Reversible by sending
+    /// the other wrist.
     ///
     /// - Returns: the sequence number assigned to the write, nil when not
     ///   connected.
@@ -49,6 +49,17 @@ extension Strap {
     }
 
     /// Turns the strap's raw-ECG saving on or off (command 125).
+    ///
+    /// While it is on and an ECG session runs, the strap stores three large
+    /// records a second for the next history sync: raw ECG
+    /// (``RawEcgRecord``), raw optical (revision 20) and raw motion (revision
+    /// 21), about 5 kB together. Measured 2026-12-29: 225 of each, in the
+    /// same seconds, starting and stopping with the readings. Leave it off if
+    /// the live filtered trace is enough.
+    ///
+    /// Whether the switch itself stays on after the session or the link was
+    /// never measured. ``ecgStopPlan()`` switches it off, so finish a reading
+    /// with that.
     ///
     /// - Returns: the sequence number assigned to the write, nil when not
     ///   connected.
@@ -71,13 +82,17 @@ extension Strap {
     /// Non-destructive: the strap frees its stored records only when the
     /// history session acks the end, so an aborted drain re-offloads
     /// intact. Part of the ECG start list because a running offload
-    /// competes with the ECG trace for the strap's attention.
+    /// competes with the ECG trace for the strap's attention. An open
+    /// ``HistorySync`` ends with ``HistorySync/Event/superseded``; to stop
+    /// just that session, ``HistorySync/abort()`` does the same.
     ///
     /// - Returns: the sequence number assigned to the write, nil when not
     ///   connected.
     @discardableResult
     public func abortHistoricalTransmits() -> UInt8? {
-        send(command: 20, params: [0x00])
+        let seq = send(command: 20, params: [0x00])
+        historySession?.giveWay()
+        return seq
     }
 
     /// The writes that set up an ECG reading, in order: wrist selection,
@@ -108,7 +123,7 @@ extension Strap {
 
     /// The writes that end an ECG reading: generation stop, raw save off,
     /// filtered gate off. Same sequencing rule as ``ecgStartPlan(wrist:)``.
-    /// The strap returns to its default state afterwards.
+    /// The wrist selection stays as it was set.
     public nonisolated static func ecgStopPlan() -> [(command: UInt8, params: [UInt8])] {
         [
             (124, [0x01, 0x01]),                 // ECG generation STOP

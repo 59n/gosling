@@ -101,7 +101,7 @@ def historical_record_payload(
     @37, RR count @23, up to four little-endian u16 RR slots from @24,
     motion f32 @41, gravity f32s @45/49/53, activity @63, aux temps
     i16 @69/71, skin temp u16 @73, sleep byte @81 (stage in bits 4-5,
-    on-wrist in bits 0-1), SpO2 @82, and the constant tail marker
+    movement in bits 0-1), SpO2 @82, and the constant tail marker
     0x01 @104.
     """
     p = bytearray(112)
@@ -132,11 +132,11 @@ def historical_record_payload(
 
 
 def realtime_record_payload(
-    record_index, unix_time, burst_index, base_code, deltas, motion, raw_pair
+    record_index, unix_time, burst_index, base_code, deltas, motion, subsecond
 ):
     """The 76-byte real-time record (frame offsets 8..83).
 
-    The optical PPG burst: raw u16 pair @19, burst index u16 @21, base
+    The optical PPG burst: sub-second stamp u16 @19 (32,768ths), burst index u16 @21, base
     code u32 @23, then 24 little-endian i16 AC-coupled deltas from @27,
     and the motion intensity @75-78, a little-endian float32 (the same
     value as the historical record's @41; byte 78 is not heart rate).
@@ -147,7 +147,7 @@ def realtime_record_payload(
     p[2] = 0x80                                          # frame offset 10
     p[3:7] = put32(record_index)
     p[7:11] = put32(unix_time)
-    p[11:13] = put16(raw_pair)
+    p[11:13] = put16(subsecond)
     p[13:15] = put16(burst_index)
     p[15:19] = put32(base_code)
     for i, delta in enumerate(deltas):
@@ -223,7 +223,7 @@ def write_fixture(name, session, events):
 def synthetic_historical_record():
     # The golden two-RR night record's values: HR 58 (duplicated @37),
     # RR 1027/1008 ms, still-night motion, 33.2 C aux temps, 33.05 C
-    # skin temp, sleep byte 0x01 (awake, on-wrist).
+    # skin temp, sleep byte 0x01 (awake, movement bit set).
     night = historical_record_payload(
         record_index=0x011A_0474,
         unix_time=1_797_262_157,
@@ -237,8 +237,8 @@ def synthetic_historical_record():
         spo2=0,
     )
     # The no-beat record: HR byte 0 and RR count 0 mean "no beat
-    # detected that second", which decodes to nil heart rate, and it
-    # was off-wrist (sleep byte 0x00).
+    # detected that second", which decodes to nil heart rate. Its
+    # sleep byte 0x00 is awake with the movement bit clear.
     no_beat = historical_record_payload(
         record_index=0x011A_0475,
         unix_time=1_797_262_158,
@@ -259,13 +259,13 @@ def synthetic_historical_record():
                 "direction": "rx",
                 "cmd": "0x2f",
                 "frame": frame(night, to_strap=False),
-                "note": "night record WITH heartbeats: HR 58 (duplicated @37), RR 1027/1008 ms, gravity ~1.0 g, aux temps 33.2 C, skin temp 33.05 C, sleep byte 0x01 (awake, on-wrist).",
+                "note": "night record WITH heartbeats: HR 58 (duplicated @37), RR 1027/1008 ms, gravity ~1.0 g, aux temps 33.2 C, skin temp 33.05 C, sleep byte 0x01 (awake, movement bit set).",
             },
             {
                 "direction": "rx",
                 "cmd": "0x2f",
                 "frame": frame(no_beat, to_strap=False),
-                "note": "no-beat record: HR byte 0 and RR count 0 decode to nil heart rate, sleep byte 0x00 says off-wrist.",
+                "note": "no-beat record: HR byte 0 and RR count 0 decode to nil heart rate, sleep byte 0x00 is awake with the movement bit clear.",
             },
         ],
     )
@@ -276,9 +276,8 @@ def synthetic_historical_record():
 BURST5_DELTAS = [460, 426, 440, 389, 20, -822, -942, -786,
                  -570, -340, -111, -142, -211, -223, -73, -106,
                  38, 51, 167, 208, 267, 229, 291, 363]
-# Burst 1 of the golden capture: a different per-burst raw pair (0x4000
-# where burst 5 carries 0x347A) proves the @19-20 pair is per-burst
-# state, not a constant.
+# Burst 1 of the golden capture, with its own sub-second stamp at @19-20
+# (0x4000 where burst 5 carries 0x347A).
 BURST1_DELTAS = [1080, 524, 61, 687, 1546, 1296, 1520, -343, -342,
                  -342, -250, -244, -242, -1406, -378, -896, -198,
                  -77, -13, -77, -230, -14, -77, -262]
@@ -292,16 +291,16 @@ def synthetic_realtime_ppg():
         base_code=192_456,
         deltas=BURST5_DELTAS,
         motion=0.01,
-        raw_pair=0x347A,
+        subsecond=0x347A,
     )
     burst1 = realtime_record_payload(
-        record_index=0x011A_05C7,
+        record_index=0x011A_05CB - 100,  # 100 s earlier
         unix_time=1_797_262_400,
         burst_index=1,
         base_code=364_286,
         deltas=BURST1_DELTAS,
         motion=0.02,
-        raw_pair=0x4000,
+        subsecond=0x4000,
     )
     write_fixture(
         "synthetic-realtime-ppg",
@@ -311,19 +310,19 @@ def synthetic_realtime_ppg():
                 "direction": "rx",
                 "cmd": "0x2f",
                 "frame": frame(burst5, to_strap=False),
-                "note": "real-time PPG burst 5: base code 192456, 24 AC-coupled deltas, motion 0.01 at @75-78, raw u16 pair @19-20 = 0x347A.",
+                "note": "real-time PPG burst 5: base code 192456, 24 AC-coupled deltas, motion 0.01 at @75-78, sub-second stamp @19-20 = 0x347A (0.41 s).",
             },
             {
                 "direction": "rx",
                 "cmd": "0x2f",
                 "frame": frame(burst1, to_strap=False),
-                "note": "real-time PPG burst 1: the @19-20 pair carries 0x4000, proving the pair is per-burst state.",
+                "note": "real-time PPG burst 1: sub-second stamp @19-20 = 0x4000 (0.50 s).",
             },
         ],
     )
 
 
-SLEEP_AWAKE = 0x00   # stage 0 (awake), on-wrist 0
+SLEEP_AWAKE = 0x00   # stage 0 (awake), movement bit clear
 SLEEP_STILL = 0x10   # stage 1 (still)
 SLEEP_ASLEEP = 0x20  # stage 2 (asleep)
 SLEEP_UP = 0x30      # stage 3 (up)
@@ -336,15 +335,15 @@ def synthetic_sleep_stages():
     schedule = [
         (1_797_305_100, SLEEP_AWAKE, 59, 0, "in bed awake before lights-out"),
         (1_797_305_772, SLEEP_STILL, 59, 0, "in bed, still"),
-        (1_797_310_635, SLEEP_ASLEEP, 59, 20, "asleep after lights-out; SpO2 estimator converging (20)"),
-        (1_797_310_665, SLEEP_ASLEEP, 59, 100, "asleep; SpO2 settled at 100"),
+        (1_797_310_635, SLEEP_ASLEEP, 59, 20, "asleep after lights-out; SpO2 byte 20, a status code and not a percentage"),
+        (1_797_310_665, SLEEP_ASLEEP, 59, 100, "asleep; SpO2 100 percent"),
         (1_797_312_300, SLEEP_ASLEEP, 59, 0, "mid-night"),
         (1_797_323_580, SLEEP_UP, 59, 0, "the morning up blip"),
     ]
     events = []
     for i, (unix_time, sleep_byte, hr, spo2, note) in enumerate(schedule):
         payload = historical_record_payload(
-            record_index=0x011A_0600 + i,
+            record_index=0x011A_0600 + unix_time - schedule[0][0],
             unix_time=unix_time,
             heart_rate=hr,
             rr_intervals=[1027, 1008],
@@ -410,7 +409,7 @@ def synthetic_ecg():
     content_frame = raw_ecg_payload(
         sub_command=0x83,
         sequence=4_006_961,
-        unix_time=1_797_300_084,
+        unix_time=1_797_300_140,
         head_word_c=29_163,
         sample_count=245,
         samples=content_samples,
