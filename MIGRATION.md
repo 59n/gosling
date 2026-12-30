@@ -30,6 +30,9 @@ Most apps compile unchanged. These points can need a change:
 - **Event frames under 24 bytes and live-steps packets under 36 bytes give nil.** No strap has sent one.
 - **Some names changed.** The old ones still work and the compiler points to the new ones.
 
+New and optional, nothing to change for it: download progress (`HistorySync.progress`) and leaving the history on
+the strap (`HistorySync.keepsRecords`). Every version's changes are in [CHANGELOG.md](CHANGELOG.md).
+
 ## From raw CoreBluetooth
 
 If you already speak CBPeripheral and want the strap's behavior baked in
@@ -85,6 +88,8 @@ What each thing you write by hand today becomes:
 | R-R intervals from the wire | Live path: the second value of `Strap.onHeartRate` (ms, parsed by `HeartRateMeasurement.parse`). Historical drain: `HistoricalRecord.rrIntervals` |
 | The history offload conversation (0x14 abort, 0x22 range, 0x16 trigger, 0x17 acks, burst framing) | `Strap.syncHistory()` -> `HistorySync`; events arrive on `session.onEvent` |
 | Backfilling weeks in sittings | `session.stopAfterRecords = N` (it stops at the end of the burst that reaches N), then sync again next sitting (see the `HistorySync` doc comment) |
+| Working out how far a download is from the 0x22 reply | `session.progress` (`fraction`, `historyLeft`), read at `.burstEnd` |
+| Leaving the history on the strap for another app | `session.keepsRecords = true` right after `syncHistory()`; skip the records you already have (new, see the `HistorySync` doc comment) |
 | Alarm + buzz + clock writes | `armAlarm(at:)`, `buzz(loops:)`, `setClock()` |
 | The 0x2B raw waveform flood | `armRawStream()` / `stopRawStream()`; records arrive as `RealtimeRawSample`; on revision 21 (motion, what our straps send) read `params`, since `samples` is revision 17 only |
 | Write-refusal retry logic | Inside `Strap` (`StrapError.writeNeverLanded`, `LinkEtiquette`); `onWriteRefusal` only if you want to see it |
@@ -158,7 +163,9 @@ What an agent migrating a client can lean on without re-measuring:
   banked records only on an ack, so `abort()`, a cap, or a dropped link
   all leave the un-acked remainder for the next `syncHistory()`. Stopping
   is safe at any moment, and the next session resumes exactly where the
-  stopped one left off. A cap acts at the end of the burst that reaches it, so
+  stopped one left off. With `keepsRecords` on, end it early with
+  `stopAfterRecords = 0`: the next one then starts from the beginning again. After `abort()` or a dropped link it goes
+  on from where it was. A cap acts at the end of the burst that reaches it, so
   `recordCount` can end up past it by less than one burst.
 - **A silent strap ends in an event, not a hang.** When the strap goes quiet
   during a sync the session reports `.stalled`; sync again later.

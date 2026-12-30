@@ -83,7 +83,7 @@ final class DamagedBurstTests: XCTestCase {
                       "the damaged bytes reach the session as they arrive")
         XCTAssertTrue(events.contains(.burstDamaged))
         XCTAssertFalse(events.contains(.burstEnd))
-        XCTAssertEqual(strap.refusedBurstAckParams, expectedAck)
+        XCTAssertEqual(strap.refusedBursts, [expectedAck])
         XCTAssertFalse(logs.contains { $0.contains("0x17") },
                        "no ack went out for the damaged burst")
     }
@@ -120,7 +120,7 @@ final class DamagedBurstTests: XCTestCase {
         strap.ingestFrameBytes(startFrame().raw)
         strap.ingestFrameBytes(damagedBytes())
         strap.ingestFrameBytes(endFrame().raw)
-        XCTAssertEqual(strap.refusedBurstAckParams, expectedAck)
+        XCTAssertEqual(strap.refusedBursts, [expectedAck])
         XCTAssertTrue(first.finished)
 
         let second = strap.syncHistory()
@@ -133,7 +133,7 @@ final class DamagedBurstTests: XCTestCase {
         XCTAssertTrue(logs.contains { $0.contains("0x17") },
                       "the same burst damaged again is acked: a permanently bad record "
                       + "cannot block the sync for ever")
-        XCTAssertNil(strap.refusedBurstAckParams, "the memory clears once that burst is acked")
+        XCTAssertEqual(strap.refusedBursts, [], "the memory clears once that burst is acked")
         XCTAssertTrue(events.contains(.burstEnd))
         XCTAssertFalse(events.contains(.burstDamaged))
         XCTAssertFalse(second.finished)
@@ -147,14 +147,14 @@ final class DamagedBurstTests: XCTestCase {
         strap.ingestFrameBytes(startFrame().raw)
         strap.ingestFrameBytes(damagedBytes())
         strap.ingestFrameBytes(endFrame().raw)
-        XCTAssertEqual(strap.refusedBurstAckParams, expectedAck)
+        XCTAssertEqual(strap.refusedBursts, [expectedAck])
 
         strap.syncHistory()
         strap.ingestFrameBytes(startFrame().raw)
         strap.ingestFrameBytes(recordFrame().raw)
         strap.ingestFrameBytes(endFrame().raw)
 
-        XCTAssertNil(strap.refusedBurstAckParams,
+        XCTAssertEqual(strap.refusedBursts, [],
                      "a clean burst with the same params acks and clears the memory")
     }
 
@@ -181,7 +181,7 @@ final class DamagedBurstTests: XCTestCase {
 
         XCTAssertTrue(session.finished)
         XCTAssertEqual(events(), [.burstStart, .damagedFrame(half), .burstDamaged])
-        XCTAssertEqual(strap.refusedBurstAckParams, expectedAck)
+        XCTAssertEqual(strap.refusedBursts, [expectedAck])
         XCTAssertTrue(strap.fragmentBuffers.isEmpty, "the half must not swallow later frames")
     }
 
@@ -213,7 +213,7 @@ final class DamagedBurstTests: XCTestCase {
         XCTAssertEqual(session.recordCount, 1, "the record behind it survives")
         XCTAssertTrue(events().contains(.damagedFrame(Array(long.prefix(244)))))
         XCTAssertEqual(events().last, .burstDamaged)
-        XCTAssertEqual(strap.refusedBurstAckParams, expectedAck)
+        XCTAssertEqual(strap.refusedBursts, [expectedAck])
     }
 
     // MARK: a live frame that is still arriving
@@ -457,12 +457,12 @@ final class DamagedBurstTests: XCTestCase {
     func testTheRefusedBurstIsForgottenWithTheStrap() {
         let strap = Strap()
         strap.connect(to: "00000000-0000-0000-0000-00000000000A")
-        strap.refusedBurstAckParams = expectedAck
+        strap.refusedBursts = [expectedAck]
         strap.disconnect()
         strap.connect(to: "00000000-0000-0000-0000-00000000000A")
-        XCTAssertEqual(strap.refusedBurstAckParams, expectedAck, "the same strap")
+        XCTAssertEqual(strap.refusedBursts, [expectedAck], "the same strap")
         strap.connect(to: "00000000-0000-0000-0000-00000000000B")
-        XCTAssertNil(strap.refusedBurstAckParams)
+        XCTAssertEqual(strap.refusedBursts, [])
         strap.disconnect()
     }
 
@@ -517,7 +517,7 @@ final class DamagedBurstTests: XCTestCase {
         XCTAssertNotNil(second)
         XCTAssertTrue(strap.historySession === second)
         XCTAssertEqual(second?.finished, false)
-        XCTAssertEqual(second?.toleratedBurst, expectedAck, "it knows the refused burst")
+        XCTAssertEqual(second?.toleratedBursts, [expectedAck], "it knows the refused burst")
     }
 
     /// "Superseded? Sync again" in the app must not leave two sessions open.

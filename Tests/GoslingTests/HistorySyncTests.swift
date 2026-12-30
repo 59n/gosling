@@ -408,7 +408,7 @@ final class HistorySyncTests: XCTestCase {
     /// already handed over as damagedFrame, so refusing the ack again would
     /// block the sync for ever. The first session hands the refused params
     /// over; the session carrying them acks the burst.
-    func testSameBurstDamagedTwiceIsAcked() {
+    func testSameBurstDamagedTwiceIsAcked() throws {
         let (first, firstLog) = makeSession()
         first.start()
         var refused: [UInt8]?
@@ -422,7 +422,7 @@ final class HistorySyncTests: XCTestCase {
         XCTAssertEqual(refused, expectedAck, "the refused params go to Strap")
 
         let (second, secondLog) = makeSession()
-        second.toleratedBurst = refused
+        second.toleratedBursts = [try XCTUnwrap(refused)]
         second.start()
         var events: [HistorySync.Event] = []
         second.onEvent = { events.append($0) }
@@ -440,7 +440,7 @@ final class HistorySyncTests: XCTestCase {
     /// params must not distort an undamaged burst.
     func testCleanResendOfTheRefusedBurstIsAcked() {
         let (session, log) = makeSession()
-        session.toleratedBurst = expectedAck
+        session.toleratedBursts = [expectedAck]
         session.start()
         var events: [HistorySync.Event] = []
         session.onEvent = { events.append($0) }
@@ -494,7 +494,7 @@ final class HistorySyncTests: XCTestCase {
     func testHoldAcksHoldsTheAckedSecondDamage() {
         let (session, log) = makeSession()
         session.holdAcks = true
-        session.toleratedBurst = expectedAck
+        session.toleratedBursts = [expectedAck]
         session.start()
         session.take(startFrame())
         session.takeDamage(damagedFrameBytes())
@@ -557,7 +557,7 @@ final class HistorySyncTests: XCTestCase {
     func testDoubtIsNeverTolerated() {
         for _ in 0..<2 {
             let (session, log) = makeSession()
-            session.toleratedBurst = expectedAck
+            session.toleratedBursts = [expectedAck]
             var refused: [[UInt8]] = []
             session.onRefusal = { refused.append($0) }
             session.start()
@@ -646,12 +646,12 @@ final class HistorySyncTests: XCTestCase {
     /// An accepted damaged burst leaves no mark on the one after it.
     func testAcceptedDamageDoesNotCarryOver() {
         let (session, log) = makeSession()
-        session.toleratedBurst = expectedAck
+        session.toleratedBursts = [expectedAck]
         session.start()
         session.take(startFrame())
         session.takeDamage(damagedFrameBytes())
         session.take(endFrame())
-        session.toleratedBurst = nil
+        session.toleratedBursts = []
         session.take(startFrame())
         session.take(endFrame())
         XCTAssertEqual(acks(log).count, 2)

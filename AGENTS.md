@@ -11,7 +11,7 @@ A Swift package (library product `Gosling`, iOS 16+ / macOS 13+) that speaks
 the WHOOP 5.0 / MG strap's Bluetooth protocol: scanning, the hello
 handshake, live heart rate, the raw waveform stream, the historical
 offload and buzz/alarm. Every constant carries the measurement behind it.
-v0.4.0.
+v0.4.1.
 
 ## Read order
 
@@ -19,6 +19,7 @@ v0.4.0.
 2. `MIGRATION.md`: concept map from raw CoreBluetooth and other
    clients. Start here if you maintain an
    older client.
+   What each version added, changed and fixed is in `CHANGELOG.md`.
 3. The documentation site (https://59n.github.io/gosling/documentation/gosling/),
    built from the doc comments and `Sources/Gosling/Gosling.docc`. Its
    protocol article (`Gosling.docc/Protocol.md`) is the wire in one page.
@@ -83,6 +84,12 @@ need.
   the drain stalls. `stopAfterRecords` takes effect at the end of the burst
   that reaches it, so `recordCount` can pass the cap by less than a burst.
   `.stalled` means the strap went quiet: sync again later.
+  `session.progress`, read at `.burstEnd`, says how far the download is.
+- **An ack removes history from the strap, unless you ask otherwise.** `session.keepsRecords = true`, set right
+  after `syncHistory()`, leaves it there for another app. Then the same records come again next time, and
+  `isBookmarkBack` says whether it worked. Read "Reading without removing" in the `HistorySync` doc comment first.
+  To stop such a session early set `stopAfterRecords = 0`, not `abort()`: in the middle of a burst the strap does not
+  go back. Tried on one MG, not yet on a 5.0.
 - **The strap must be paired.** Without a pairing the link comes up and the
   strap's own service refuses it: handle `Strap.onLinkProblem` with `.pairingNeeded`.
 
@@ -111,6 +118,8 @@ live under `Sources/Gosling/`, `Bundle.module` lookups need
   (what we saw, what would settle it).
 - New public API needs a DocC-bar doc comment and a test. The bar: a
   stranger should be able to use it from the doc comment alone.
+- A change an app can notice gets a line under the newest version in `Sources/Gosling/Gosling.docc/WhatsNew.md`, in
+  plain words. `CHANGELOG.md` is an exact copy of that file: copy it over after every edit (a test compares them).
 - Before committing: `swift build` (zero warnings) and `swift test`
   (all green). If you changed the transport, build the example
   app against the package too.

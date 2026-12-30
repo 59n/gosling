@@ -173,8 +173,33 @@ The `0x31` marker (offsets from frame offset 8):
 | 1 | the strap's sequence |
 | 2 | 1 START, 2 END, 3 COMPLETE |
 | 3–6 | unix seconds |
-| 13–16 | sector bytes (END only) |
-| 17–20 | offset bytes (END only) |
+| 13–16 | sector bytes: the page to go on from, u32 (END only) |
+| 17–20 | offset bytes: the ring's lap, u32 (END only) |
+
+**What is stored.** The strap answers `0x22` twice: pending (result 2), then success with the numbers. Offsets from the
+frame's start, u32 each:
+
+| Offset | Field |
+|---|---|
+| 22 | page being written |
+| 26 | the bookmark's page: a dump starts here |
+| 30 | the bookmark's lap |
+| 34 | pages in the ring, 131,072 |
+| 62 | unix seconds at the bookmark |
+| 70 | unix seconds of the newest data |
+
+Measured on 664 replies of three straps. The bookmark equals the last acked END of the log before in 656 of 662. The
+first record after it has the time at 62 (median 0 s off, 95% within 1 s). `HistoryRange` reads the reply and
+`HistorySync.progress` uses it.
+
+**Reading without removing.** An ack moves the bookmark forward. LeonardSEO/wearable5.0 reports that an ack with an older
+page moves it back, only while a dump is open, and that on 50.44.1.0 the first dump after that is empty. We tried it once
+on an MG (2026-12-29): sent after an END, the older ack got result 1, `0x22` then named the old bookmark, the same 300
+records came again, and it held over a new connection. The next dump was not empty. `HistorySync.keepsRecords` rests on it: it acks as usual, sends the first bookmark in place of the last
+ack, then `0x14` and `0x22` to check, up to three times. On the same MG (2026-12-30) that worked in six of six
+downloads, of 360 to 16,881 records (everything it had). In the middle of a burst it did not, the one time it was tried: about 25 records in, the
+older ack with `0x14` right behind it got no reply, and `0x22` later named the bookmark of the last normal ack. Whether
+the open burst or the `0x14` was the reason is not known.
 
 These are Gosling's rules for the ack, since a wrong one loses records:
 
@@ -195,6 +220,13 @@ These are Gosling's rules for the ack, since a wrong one loses records:
 
 A sync can also end early. That loses nothing: what was not acked stays on the strap and comes again next time.
 
+- **An END without its burst.** Asked for history seconds after a burst was interrupted, the strap can send only that
+  burst's END. Seen on an MG (1 of 667 dumps) and on a 5.0 whose app was killed in the middle of a burst (2026-12-30, in both
+  of two tries: the END came twice, 3 seconds apart, then nothing). Acking it would free records that never came. Asking
+  again with `0x14` and `0x16` alone did not help on the 5.0. On the MG an ack with an older bookmark was sent first, and
+  the next dump began at once. So after about 5 seconds Gosling sends an ack with the bookmark from the `0x22` reply, which
+  moves nothing, and then `0x14` and `0x16`. That exact order is untried on a strap. If it does not help, the sync ends as
+  stalled and a later one brings the records: on the 5.0 it did both times, 20 and 25 seconds after.
 - **A quiet strap.** About 30 seconds without history, and without a reply to `0x22` or `0x16`, end the sync with
   `HistorySync.Event.stalled`.
 - **A cap.** `HistorySync.stopAfterRecords` takes effect at the end of the burst that reaches it. That burst is acked

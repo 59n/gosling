@@ -90,6 +90,7 @@ extension Strap {
     ///   connected.
     @discardableResult
     public func abortHistoricalTransmits() -> UInt8? {
+        historySession?.prepareToGiveWay()
         let seq = send(command: 20, params: [0x00])
         historySession?.giveWay()
         return seq

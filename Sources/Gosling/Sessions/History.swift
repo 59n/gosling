@@ -12,8 +12,8 @@ import Foundation
 /// 9       1     Sequence
 /// 10      1     1 START, 2 END, 3 COMPLETE
 /// 11-14   4     Unix seconds, LE
-/// 21-24   4     Sector (END only)
-/// 25-28   4     Offset (END only)
+/// 21-24   4     Sector (END only): the page to go on from, LE
+/// 25-28   4     Offset (END only): the ring's lap, LE
 /// last 4  4     CRC32
 /// ```
 ///
@@ -102,7 +102,8 @@ public struct HistoryEvent: Equatable, Sendable {
 /// }
 /// ```
 ///
-/// At about 50 records a second, a day of history takes about half an hour.
+/// At about 50 records a second, a day of history takes about half an hour. It
+/// can go faster: an MG sent an iPhone 16,881 records in 118 seconds.
 ///
 /// # Nothing is lost
 ///
@@ -182,6 +183,52 @@ public struct HistoryEvent: Equatable, Sendable {
 /// goes on from there. If `records` is below the number you set, there was
 /// nothing left to download.
 ///
+/// # Showing progress
+///
+/// ``progress`` says how far the download is. It changes with every
+/// ``Event/burstEnd``:
+///
+/// ```swift
+/// case .burstEnd:
+///     if let progress = session.progress {
+///         bar.value = progress.fraction
+///     }
+/// ```
+///
+/// # Reading without removing
+///
+/// Set ``keepsRecords`` to leave the history on the strap for another app:
+///
+/// ```swift
+/// let session = strap.syncHistory()
+/// session.keepsRecords = true
+/// ```
+///
+/// The strap has no such mode. It sends the next burst only after an ack, so
+/// Gosling acks as usual and at the end puts the strap's bookmark back to
+/// where it was. The strap then serves the same records again. Good to know:
+///
+/// - **To stop early, set ``stopAfterRecords`` to 0**, also while the download
+///   runs. The session finishes its burst, puts the bookmark back and ends with
+///   ``Event/complete(records:)``. The next session starts at the beginning
+///   again, so skip the records you have.
+/// - **After ``abort()`` or a dropped link the bookmark can stay where it was
+///   at that moment.** Gosling sends the old one before an abort, but in the
+///   middle of a burst the strap did not take it. The next session with
+///   ``keepsRecords`` on the same ``Strap`` goes on from there and puts the
+///   first bookmark back at its end. To survive a restart of your app, save
+///   ``bookmark`` and set it on the next session.
+/// - **The last seconds may stay out.** The session ends at the page the strap
+///   was writing when it began. What is newer comes next time.
+/// - **Check ``isBookmarkBack``** at the end.
+/// - The strap writes over its oldest pages in time, read or not.
+///
+/// > Note: Tried on one MG, from an iPhone (2026-12-30). Six of six
+/// > downloads that ended with ``Event/complete(records:)`` put the bookmark
+/// > back: one of everything (16,881 records), and one stopped early with
+/// > ``stopAfterRecords`` at 0. Two repaired a bookmark that an ``abort()`` or
+/// > a dropped link had left behind. A 5.0 is untried.
+///
 /// # When the strap goes quiet
 ///
 /// If the strap sends no history, and no answer to the session's request for
@@ -190,9 +237,9 @@ public struct HistoryEvent: Equatable, Sendable {
 /// does not count, and neither does time the strap spends waiting for
 /// ``acknowledgeBurst()``.
 ///
-/// > Note: Two parts have only been tested with made-up frames, not yet on a
-/// > real strap: stopping right after an ack at ``stopAfterRecords``, and the
-/// > 30-second limit.
+/// > Note: Seen once on a real strap (a 5.0, 2026-12-30): the app was killed in
+/// > the middle of a burst, and the sync after it stalled. The next one, 25
+/// > seconds later, brought everything.
 @MainActor public final class HistorySync {
     /// What happens during a session.
     ///
@@ -227,7 +274,9 @@ public struct HistoryEvent: Equatable, Sendable {
         /// The link is gone, or there was none when the session started.
         case linkDropped
         /// The strap sent no history for about 30 seconds. Nothing is lost:
-        /// call ``Strap/syncHistory()`` to try again.
+        /// call ``Strap/syncHistory()`` to try again. With ``keepsRecords`` it
+        /// also comes when a burst is over and the strap has not said where
+        /// its bookmark is: that burst is not acked.
         case stalled
         /// Something else took the strap over: a newer
         /// ``Strap/syncHistory()``, or a command that stops the download
@@ -266,6 +315,50 @@ public struct HistoryEvent: Equatable, Sendable {
     /// ``Strap/syncHistory()``.
     public var holdAcks = false
 
+    /// Whether the history stays on the strap: at the end the strap's bookmark
+    /// is put back. Default false. Set it right after ``Strap/syncHistory()``.
+    /// See "Reading without removing" above.
+    public var keepsRecords = false { didSet { chooseBookmark() } }
+
+    /// Where the strap's bookmark was when the download began, and where
+    /// ``keepsRecords`` puts it back. Nil until the strap has said so.
+    ///
+    /// Set it right after ``Strap/syncHistory()`` to finish a download that
+    /// was cut off before the bookmark was back. One the strap can't go back
+    /// to is ignored: ahead of where the download began, or so old that the
+    /// strap has written over it.
+    public var bookmark: HistoryBookmark? {
+        get { checkedBookmark ?? wantedBookmark }
+        set {
+            wantedBookmark = newValue
+            chooseBookmark()
+        }
+    }
+
+    /// Whether the strap has confirmed that its bookmark is where
+    /// ``bookmark`` says. Only checked with ``keepsRecords``, when the download
+    /// is complete. False means that another app may miss what you read, until
+    /// the next session with ``keepsRecords`` puts it right.
+    public private(set) var isBookmarkBack = false
+
+    /// What the strap had stored when the download began. Nil until its reply
+    /// is in, which is before the first burst.
+    public private(set) var range: HistoryRange?
+
+    /// How far the download is, up to what the strap had when it began. Nil as
+    /// long as ``range`` is.
+    public var progress: HistoryProgress? {
+        guard let range else { return nil }
+        let waiting = range.pagesWaiting
+        let left = max(0, range.pagesLeft(after: reached ?? range.bookmark))
+        let fraction = waiting == 0 ? 1 : max(0, 1 - Double(left) / Double(waiting))
+        var seconds: TimeInterval?
+        if let newest = range.newest, let from = reachedTime ?? range.oldest {
+            seconds = left == 0 ? 0 : max(0, newest.timeIntervalSince(from))
+        }
+        return HistoryProgress(fraction: fraction, historyLeft: seconds)
+    }
+
     /// Whether a burst is waiting for its ack.
     public var hasPendingAck: Bool { heldAck != nil }
 
@@ -275,12 +368,21 @@ public struct HistoryEvent: Equatable, Sendable {
 
     // MARK: Between Strap and the session
 
-    /// The ack parameters of a burst an earlier session refused. If that
-    /// burst is damaged again, it is accepted.
-    var toleratedBurst: [UInt8]?
+    /// The ack parameters of the bursts earlier sessions refused. One that is
+    /// damaged again is accepted.
+    var toleratedBursts: Set<[UInt8]> = []
 
     /// Called with the ack parameters of a burst this session refuses.
     var onRefusal: (([UInt8]) -> Void)?
+
+    /// A bookmark an earlier session could not put back.
+    var inheritedBookmark: HistoryBookmark?
+
+    /// The bookmark a later session still has to put back, if any.
+    var owedBookmark: HistoryBookmark? { keepsRecords && bookmarkMoved && !isBookmarkBack ? checkedBookmark : nil }
+
+    /// Whether this session moved the strap's bookmark with an ack.
+    private(set) var hasAcked = false
 
     /// Called when the session ends, before its last event goes out, so that
     /// a new session can be started from inside that event.
@@ -321,6 +423,38 @@ public struct HistoryEvent: Equatable, Sendable {
     private var strayRecordSeen = false
     /// A COMPLETE that arrived while an ack was held.
     private var completeWaiting = false
+    /// Where the strap's bookmark is now, as far as we know.
+    private var strapBookmark: HistoryBookmark?
+    /// The bookmark the app asked for, not checked.
+    private var wantedBookmark: HistoryBookmark?
+    /// The one to put back, checked against ``range``. Only this one is sent.
+    private var checkedBookmark: HistoryBookmark?
+    /// The end of the last burst that was handed over, and its last record.
+    private var reached: HistoryBookmark?
+    private var reachedTime: Date?
+    private var lastRecordTime: Date?
+    /// Whether the download was already asked for once more.
+    private var askedAgain = false
+    /// An END came before the first START. Right after an interrupted burst
+    /// the strap can send that burst's END again and then wait, without its
+    /// records. Seen on an MG (1 of 667 recorded downloads) and on a 5.0 whose
+    /// app was killed in the middle of a burst (2026-12-30, twice in two tries,
+    /// the END came two times each). Asking again with 0x14 and 0x16 alone did
+    /// not help on the 5.0. On the MG an ack with an older bookmark came first,
+    /// and the history followed at once.
+    private var earlyEndSeen = false
+
+    /// Putting the bookmark back once everything has been read.
+    private enum Return {
+        case no
+        /// A new download was asked for. Its first END is the moment.
+        case waitingForEnd
+        /// It was sent. The strap was asked where its bookmark is.
+        case waitingForReply
+    }
+
+    private var returning = Return.no
+    private var returnTries = 0
 
     /// - Parameters:
     ///   - send: writes a command with its parameters to the strap.
@@ -349,11 +483,15 @@ public struct HistoryEvent: Equatable, Sendable {
     // MARK: What the app can do
 
     /// Stops the download. Safe at any moment: records that were not acked
-    /// stay on the strap. No event follows. Does nothing on a finished
-    /// session.
+    /// stay on the strap. No event follows. Does nothing on a finished session.
+    ///
+    /// With ``keepsRecords``, set ``stopAfterRecords`` to 0 instead. In the
+    /// middle of a burst the strap does not take its old bookmark back, and the
+    /// records you acked stay behind it until the next session with
+    /// ``keepsRecords`` has completed.
     public func abort() {
         guard !finished else { return }
-        send(Command.abortDump, [0x00])
+        stopDump()
         finish(with: nil)
     }
 
@@ -369,10 +507,25 @@ public struct HistoryEvent: Equatable, Sendable {
     public func acknowledgeBurst() -> Bool {
         guard !finished, let params = heldAck else { return false }
         heldAck = nil
+        let capReached = stopAfterRecords.map { recordCount >= $0 } ?? false
+        if keepsRecords {
+            guard let range, checkedBookmark != nil, let mark = HistoryBookmark(ackParams: params) else {
+                // No bookmark to go back to, so an ack would free the records.
+                stopDump()
+                finish(with: .stalled)
+                return false
+            }
+            if completeWaiting || capReached || range.pagesLeft(after: mark) <= 0 {
+                putBookmarkBack(dumpIsOpen: !completeWaiting)
+                return true
+            }
+        }
         send(Command.acknowledge, params)
+        hasAcked = true
+        strapBookmark = HistoryBookmark(ackParams: params)
         if completeWaiting {
             finish(with: .complete(records: recordCount))
-        } else if let cap = stopAfterRecords, recordCount >= cap {
+        } else if capReached {
             send(Command.abortDump, [0x00])
             finish(with: .complete(records: recordCount))
         } else {
@@ -391,8 +544,10 @@ public struct HistoryEvent: Equatable, Sendable {
     /// that an answer to the request for history shows the strap is there.
     func take(_ frame: Frame) {
         guard !finished else { return }
+        if returning != .no { return takeWhileReturning(frame) }
         switch frame.kind {
         case .response:
+            if range == nil, let range = HistoryRange(frame: frame) { takeRange(range) }
             if [Command.dataRange, Command.startDump].contains(frame.command) { heardFromStrap = true }
         case .data:
             heardFromStrap = true
@@ -426,7 +581,7 @@ public struct HistoryEvent: Equatable, Sendable {
     /// Before the first START they are not reported: they are left over from an
     /// earlier download, or they held up the START (`startMayBeLate`).
     func takeDamage(_ bytes: [UInt8]) {
-        guard !finished else { return }
+        guard !finished, returning == .no else { return }
         guard stage != .beforeFirstBurst else {
             startMayBeLate = true
             return
@@ -449,10 +604,100 @@ public struct HistoryEvent: Equatable, Sendable {
         finish(with: .linkDropped)
     }
 
-    /// Ends the session because something else stops its download. Sends
-    /// nothing: whoever calls this sends its own abort.
+    /// Ends the session because something else stops its download. Sends no
+    /// abort: whoever calls this sends its own, after ``prepareToGiveWay()``.
     func giveWay() {
         finish(with: .superseded)
+    }
+
+    /// Puts the bookmark back while the download is still open. To be called
+    /// before the abort that stops it.
+    func prepareToGiveWay() {
+        if !finished { sendBookmarkIfMoved() }
+    }
+
+    // MARK: The bookmark
+
+    private func takeRange(_ new: HistoryRange) {
+        range = new
+        strapBookmark = new.bookmark
+        chooseBookmark()
+    }
+
+    /// Never one ahead of where the download began: sent as an ack, it would
+    /// free records nobody has read.
+    private func chooseBookmark() {
+        guard let range else { return }
+        let candidates = [wantedBookmark, keepsRecords ? inheritedBookmark : nil]
+        checkedBookmark = candidates.compactMap { $0 }.first(where: range.canGoBack(to:)) ?? range.bookmark
+    }
+
+    private var bookmarkMoved: Bool { checkedBookmark != nil && strapBookmark != checkedBookmark }
+
+    /// The strap only takes an older bookmark while a download is open. After
+    /// an END it always did. In the middle of a burst it did not, the one time
+    /// that was tried (an MG, 2026-12-30, with 0x14 right behind it): it is
+    /// sent there all the same, and stays owed until the strap confirms it.
+    private func sendBookmarkIfMoved() {
+        guard keepsRecords, bookmarkMoved, stage != .beforeFirstBurst,
+              let checkedBookmark else { return }
+        send(Command.acknowledge, checkedBookmark.ackParams)
+    }
+
+    private func stopDump() {
+        sendBookmarkIfMoved()
+        send(Command.abortDump, [0x00])
+    }
+
+    /// The last step of a download that keeps its records. The last burst is
+    /// not acked: the old bookmark goes out in its place.
+    private func putBookmarkBack(dumpIsOpen: Bool) {
+        guard bookmarkMoved else {
+            isBookmarkBack = true
+            send(Command.abortDump, [0x00])
+            finish(with: .complete(records: recordCount))
+            return
+        }
+        if dumpIsOpen { sendBookmarkAndAsk() } else { openDumpToReturn() }
+        startWatching()
+    }
+
+    private func sendBookmarkAndAsk() {
+        sendBookmarkIfMoved()
+        askWhereItIs()
+    }
+
+    private func askWhereItIs() {
+        returning = .waitingForReply
+        returnTries += 1
+        send(Command.abortDump, [0x00])
+        send(Command.dataRange, [])
+    }
+
+    private func openDumpToReturn() {
+        returning = .waitingForEnd
+        send(Command.startDump, [0x00])
+    }
+
+    /// Records that arrive now were already handed over, or stay for next time.
+    private func takeWhileReturning(_ frame: Frame) {
+        if let marker = frame.historyEvent, returning == .waitingForEnd {
+            heardFromStrap = true
+            if marker.meta == .end { sendBookmarkAndAsk() }
+            // Nothing to serve, or the COMPLETE of the download before.
+            if marker.meta == .complete { askWhereItIs() }
+        } else if returning == .waitingForReply, let now = HistoryRange(frame: frame) {
+            heardFromStrap = true
+            strapBookmark = now.bookmark
+            if now.bookmark == checkedBookmark {
+                isBookmarkBack = true
+                finish(with: .complete(records: recordCount))
+            } else if returnTries < 3 {
+                openDumpToReturn()
+            } else {
+                finish(with: .complete(records: recordCount))
+            }
+        }
     }
 
     // MARK: The bursts
@@ -463,6 +708,10 @@ public struct HistoryEvent: Equatable, Sendable {
         // again in a burst of its own.
         guard stage != .beforeFirstBurst else { return }
         if stage == .betweenBursts { strayRecordSeen = true }
+        // Every kind of record has its unix seconds at offset 15.
+        if frame.raw.count >= 23 {
+            lastRecordTime = Date(timeIntervalSince1970: TimeInterval(Frame.le32(frame.raw, 15)))
+        }
         if let packet = frame.dataPacket {
             recordCount += 1
             onEvent?(.record(packet))
@@ -493,7 +742,10 @@ public struct HistoryEvent: Equatable, Sendable {
     private func endBurst(ackParams: [UInt8]?) {
         // The END of a burst that began before this session. Its records were
         // not handed over, so it must not be acked.
-        guard stage != .beforeFirstBurst else { return }
+        guard stage != .beforeFirstBurst else {
+            earlyEndSeen = true
+            return
+        }
         // Something may be missing that was not handed over. Refused, and
         // remembered only when there was real damage too: that memory is for
         // bursts whose damaged bytes the app has.
@@ -506,7 +758,7 @@ public struct HistoryEvent: Equatable, Sendable {
         // The strap never closes a burst while an earlier one waits for its
         // ack. If it did, the app's ack for the first would free the second.
         let mixedUp = heldAck != nil && heldAck != ackParams
-        guard let ackParams, !mixedUp, !lost || ackParams == toleratedBurst else {
+        guard let ackParams, !mixedUp, !lost || toleratedBursts.contains(ackParams) else {
             refuseBurst(ackParams: lossSeen ? ackParams : nil)
             return
         }
@@ -515,6 +767,8 @@ public struct HistoryEvent: Equatable, Sendable {
         strayRecordSeen = false
         lastAccepted = ackParams
         heldAck = ackParams
+        reached = HistoryBookmark(ackParams: ackParams)
+        reachedTime = lastRecordTime
         stopWatching() // the strap now waits for us
         onEvent?(.burstEnd)
         // The handler may have acked, or ended the session: then nothing is
@@ -523,7 +777,7 @@ public struct HistoryEvent: Equatable, Sendable {
     }
 
     private func refuseBurst(ackParams: [UInt8]?) {
-        send(Command.abortDump, [0x00])
+        stopDump()
         if let ackParams { onRefusal?(ackParams) }
         finish(with: .burstDamaged)
     }
@@ -534,7 +788,15 @@ public struct HistoryEvent: Equatable, Sendable {
             refuseBurst(ackParams: nil)
         } else if heldAck != nil {
             completeWaiting = true // the last burst can still be acked
+        } else if stage == .beforeFirstBurst, !askedAgain, let range, range.pagesWaiting > 1 {
+            // Reported by another project for 50.44.1.0: the first download
+            // after the bookmark was put back is empty. Not seen by us.
+            askedAgain = true
+            send(Command.startDump, [0x00])
+        } else if keepsRecords, bookmarkMoved, stage != .beforeFirstBurst {
+            putBookmarkBack(dumpIsOpen: false)
         } else {
+            isBookmarkBack = keepsRecords && checkedBookmark != nil && !bookmarkMoved
             finish(with: .complete(records: recordCount))
         }
     }
@@ -586,11 +848,21 @@ public struct HistoryEvent: Equatable, Sendable {
                 onQuiet?() // may deliver frames, and may end the session
                 guard run == watchRun, !finished else { return }
             }
+            if stage == .beforeFirstBurst, earlyEndSeen, !askedAgain {
+                askedAgain = true
+                // The strap seems to wait for an ack of that burst. Its own
+                // bookmark serves as one: it moves nothing, so it frees nothing.
+                // Never the END's token: that would free records nobody has.
+                if let range { send(Command.acknowledge, range.bookmark.ackParams) }
+                send(Command.abortDump, [0x00])
+                send(Command.startDump, [0x00])
+            }
             quietChecks = heardFromStrap ? 0 : quietChecks + 1
             heardFromStrap = false
             if quietChecks >= SilenceWatch.checksPerLimit {
-                send(Command.abortDump, [0x00])
-                finish(with: .stalled)
+                let allRead = returning != .no
+                stopDump()
+                finish(with: allRead ? .complete(records: recordCount) : .stalled)
                 return
             }
         }

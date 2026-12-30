@@ -89,6 +89,8 @@ extension Strap {
     public func armRawStream(members: [UInt8]? = nil) -> UInt8? {
         let chosen = Self.armWrites(members: members)
         guard !chosen.isEmpty else { return nil }
+        let stopsHistory = chosen.contains { $0.command == 20 }
+        if stopsHistory { historySession?.prepareToGiveWay() }
         var seq: UInt8?
         for (i, write) in chosen.enumerated() {
             let s = send(command: write.command, params: write.params)
@@ -96,7 +98,7 @@ extension Strap {
         }
         // After the writes: a session started from the old one's last event
         // must not be stopped by them.
-        if chosen.contains(where: { $0.command == 20 }) { historySession?.giveWay() }
+        if stopsHistory { historySession?.giveWay() }
         return seq
     }
 
@@ -168,6 +170,7 @@ extension Strap {
     /// to the run loop.
     @discardableResult
     public func syncHistory() -> HistorySync {
+        historySession?.prepareToGiveWay()
         historySession?.giveWay()
         // Giving way cleared historySession. If it is set, the old session's
         // onEvent called this method.
@@ -175,15 +178,16 @@ extension Strap {
 
         let session = HistorySync { [weak self] command, params in
             // The refused burst is acked now, so there is nothing to
-            // remember any more.
-            if command == 0x17, params == self?.refusedBurstAckParams {
-                self?.refusedBurstAckParams = nil
+            // remember any more. Unless the records stay: then it comes again.
+            if command == 0x17, self?.historySession?.keepsRecords != true {
+                self?.refusedBursts.remove(params)
             }
             self?.send(command: command, params: params)
         }
-        session.toleratedBurst = refusedBurstAckParams
+        session.toleratedBursts = refusedBursts
+        session.inheritedBookmark = owedBookmark
         session.onRefusal = { [weak self] params in
-            self?.refusedBurstAckParams = params
+            self?.refusedBursts.insert(params)
         }
         session.onQuiet = { [weak self, weak session] in
             self?.flushFragmentBuffers(to: session)
@@ -191,6 +195,11 @@ extension Strap {
         session.onFinished = { [weak self, weak session] in
             guard let self, self.historySession === session else { return }
             self.historySession = nil
+            // An ordinary session settles it only with an ack, which frees
+            // records. Without a reply a session knows nothing new about it.
+            if let session, session.keepsRecords ? session.range != nil : session.hasAcked {
+                self.owedBookmark = session.owedBookmark
+            }
             self.sendHeldClock()
         }
         historySession = session

@@ -76,8 +76,8 @@ import Foundation
 
     /// Called when a link drops or a connect attempt fails, also when Gosling
     /// then reconnects by itself (``autoReconnect`` decides that). Bluetooth
-    /// going away under a live link counts as a drop; ``onPowerChange`` says
-    /// so just before.
+    /// going away under a live link counts as a drop. It can come twice then:
+    /// for the drop, and for the reconnect that fails because Bluetooth is off.
     ///
     /// Not called for your own ``disconnect()``, nor when ``connect(to:)``
     /// leaves one strap for another. Not called either when you already took
@@ -415,13 +415,17 @@ import Foundation
     /// that called out to the app compares it afterwards, because the app may
     /// have called ``connect(to:)`` or ``disconnect()`` in the callback.
     var connectionGeneration = 0
-    /// The ackParams of the last history burst a session refused as damaged
+    /// The ackParams of the history bursts that sessions refused as damaged
     /// (see ``HistorySync``'s burstDamaged). The next ``syncHistory()``
     /// passes them to its session, which treats the same burst damaged again
-    /// as normal (acked) instead of refusing it for ever. Cleared when a
-    /// burst with those params is acked, or arrives undamaged, and when
+    /// as normal (acked) instead of refusing it for ever. One is removed when
+    /// it is acked in a session that frees its records, and all are when
     /// ``connect(to:)`` names another strap: its positions mean other records.
-    var refusedBurstAckParams: [UInt8]?
+    var refusedBursts: Set<[UInt8]> = []
+    /// The bookmark a ``HistorySync/keepsRecords`` session could not put back,
+    /// or not confirm. The next such session does it. Cleared for another
+    /// strap, and once an ordinary session has acked: that frees records.
+    var owedBookmark: HistoryBookmark?
     var wantedIdentifier: String?
     var wantedPeripheral: CBPeripheral?
     /// When this link came up, nil between links. The drop handler measures
@@ -522,7 +526,8 @@ import Foundation
         wantsLink = true
         isRepair = false
         if identifier != wantedIdentifier {
-            refusedBurstAckParams = nil
+            refusedBursts = []
+            owedBookmark = nil
             lateDropPossible = false // callbacks of the old strap are ignored anyway
         }
         wantedIdentifier = identifier

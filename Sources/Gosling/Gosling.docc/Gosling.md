@@ -10,6 +10,8 @@ timing is measured, and everything not yet pinned is written down instead
 of guessed. Golden fixtures replay through a simulator, so an app's strap
 layer is testable without hardware. See <doc:WhyGosling>.
 
+What the latest version added is in <doc:WhatsNew>.
+
 ## Get started with a strap
 
 ```swift
@@ -56,6 +58,7 @@ See <doc:BuildingWithoutAStrap>.
 
 ### About
 
+- <doc:WhatsNew>
 - <doc:WhyGosling>
 
 ### Working with the harness
@@ -75,6 +78,9 @@ See <doc:BuildingWithoutAStrap>.
 - ``Strap``
 - ``HistorySync``
 - ``HistorySync/Event``
+- ``HistoryProgress``
+- ``HistoryRange``
+- ``HistoryBookmark``
 - ``StrapBrowser``
 - ``StrapDevice``
 - ``Hello``

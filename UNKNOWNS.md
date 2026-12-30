@@ -258,9 +258,16 @@ behind them; in the others, *Remaining* is what is still open.
   not tried any of it and Gosling sends none of it: 62 returns the stored
   setting rather than what is running, the strap changes drive by itself,
   and nobody has checked whether setting 13 survives a disconnect.
-  **Warning:** app610 has since reported a side effect after a test like
-  this: the strap stayed in an odd state until it was restarted (details to
-  follow on issue #8). Until that is understood, treat command 61 as unsafe.
+  **Warning: treat command 61 as unsafe.** After the red and infrared test
+  app610's MG (50.44.1.0) misbehaved until it was restarted (issue #8,
+  2026-12-27). The green LED stayed on, also off the wrist, and switching 82,
+  107 and 108 off was accepted but did not clear it. The next night had no
+  valid SpO2 value at @82, and the strap's log showed optical settings other
+  than the requested ones. After the restart the SpO2 bursts were back: the
+  first about 1,172 s after the strap flagged sleep, then every 1,200 s, about
+  30 s each, which is the rhythm we measured too (19.6 and 20 minutes). It is
+  not proven that 61 was the cause. app610's limits: one strap, burst times
+  taken from log lines, and a log of only the last part of the bad night.
   None of our records were taken asleep. What switched the first 1,385 on is
   unknown, but one switch is now known: raw save (125) during an ECG session
   stores revision 20 and 21 beside the raw ECG, one each a second (225 of
@@ -268,7 +275,8 @@ behind them; in the others, *Remaining* is what is still open.
   samples a second in 222 records and 25 in 3, with the red and infrared
   blocks empty.
   *Remaining:* red and infrared at the same time, whether their ratio gives
-  SpO2, what block 4 is, and what the reported side effect is.
+  SpO2, what block 4 is, and whether command 61
+  caused the side effect.
 
 - **Bytes that have always been zero.** @64..68 of the historical record (0 in
   all 56,727 records checked) and @0xea..0xeb of the filtered-ECG record have no
@@ -315,20 +323,41 @@ behind them; in the others, *Remaining* is what is still open.
   device settings only.
 - **Pairing.** The strap's own service refuses an unpaired link (see
   `Strap.BondState`); `Strap.onLinkProblem` with `.pairingNeeded` tells the app when that
-  happens. *Remaining:* whether every strap and firmware does, and
+  happens. Seen on an MG with an iPhone (2026-12-30): within 1 s on each of three
+  connections outside pairing mode, while live heart rate came through. iOS asked nothing then; with the
+  strap flashing, a new connection brought its question after 2 s and the hello right after
+  accepting. *Remaining:* whether every strap and firmware does, and
   how an app can tell a missing pairing from another failure before trying.
-- **Not yet tried on a real strap.** The rules below are tested with made-up
-  frames only:
+- **Does the strap measure in pairing mode?** An MG's history had holes of 140
+  and 268 seconds (2026-12-30) at the time its wearer tapped it into pairing mode, up to the
+  pairing. Events were stored inside them, measurements almost none. The
+  timing is all that points to pairing mode. *Settled by:* pairing mode
+  switched on at a noted time on a strap that is worn, without pairing, and the
+  history of those minutes.
+- **Not or hardly tried on a real strap.** The rules below are tested with
+  made-up frames, and on a strap only where it says so:
   - the 30-second limit after which a quiet history sync ends (`.stalled`): a
-    healthy strap may pause longer than that;
+    healthy strap may pause longer than that. It ended one sync on a 5.0
+    (2026-12-30), rightly: the strap had sent only an END, and the next sync
+    brought every record;
+  - when only an END came: whether an ack with the strap's own bookmark, then
+    `0x14` and `0x16`, makes it send the burst. Without the ack it did not (a 5.0,
+    2026-12-30); after an ack with an older bookmark it did (an MG, 2026-12-29);
   - the abort (0x14) sent right after the ack of the burst that reaches
-    `stopAfterRecords`: whether the strap still takes that ack;
+    `stopAfterRecords`: whether the strap still takes that ack. It did the one
+    time a test script did this (MG, 2026-12-29, the 0x14 30 ms after the reply);
   - pairing on a link that is already up: whether it completes on the same link
     after Gosling subscribes again, or needs a new connection;
   - the reconnect cooldown while the app is in the background: how much of the
     30 seconds iOS gives, and whether a link made earlier answers;
-  - Bluetooth switched off and on under a live link: what iOS and macOS report,
-    and whether the strap answers on the new link.
+  - reading without removing (`HistorySync.keepsRecords`): works on one MG when the download runs
+    to its end (2026-12-30, six of six, up to everything it had: 16,881 records). An `abort()` in the middle of a burst left the bookmark
+    where it was (once); the next complete download put it right. Open: whether the strap takes an older bookmark only
+    after an END, or the `0x14` right behind it undid it; a 5.0, and why another project saw an
+    empty dump after it;
+  - Bluetooth switched off and on under a live link. Once on an iPhone with a
+    5.0 (2026-12-29, off for 10 minutes, app in the background): linked 1 s after
+    it came back, hello 2 s later, and `onDisconnect` came twice. macOS is open.
 
   *Settled by:* one session on a strap for each.
 - **Live steps for a whole day.** Other people report that the stream stops by

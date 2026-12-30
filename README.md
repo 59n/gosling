@@ -18,9 +18,25 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ![How Gosling fits between the strap and your app](docs/images/how-it-fits.png)
 
+## What's new
+
+**0.4.1**
+- Download progress: `HistorySync.progress` says how far a history download is and how much is still to come.
+- Reading without removing: `HistorySync.keepsRecords` leaves the history on the strap for another app. New, and off
+  unless you turn it on.
+
+**0.4.0**
+- `Strap.onLinkProblem` tells your app why a strap does not work, such as a missing pairing. `Strap.onPowerChange`
+  reports Bluetooth going on and off.
+- History sync ends with `.stalled` when the strap goes quiet, and acks only what arrived whole.
+- Every stored record carries its whole frame.
+
+Coming from 0.3.8? A `switch` over every `HistorySync.Event` needs the new `.stalled` case; the rest is in
+[MIGRATION.md](MIGRATION.md#from-gosling-038-or-earlier). Every version is in [CHANGELOG.md](CHANGELOG.md).
+
 ## What's in it
 
-Version 0.4.0. Everything below exists and has tests.
+Version 0.4.1. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -35,6 +51,8 @@ Version 0.4.0. Everything below exists and has tests.
   stopped. It stops at the end of the burst that reaches the number, so you can get slightly more than you asked for.
   Gosling doesn't schedule syncs: it pulls history when you call `strap.syncHistory()`. Call it when your app
   opens and on a timer while connected. The strap records every second, so each call has something new.
+  `progress` says how far a download is. `keepsRecords` leaves the history on the strap for another app; it
+  has been tried on one MG, not yet on a 5.0.
 - **Live heart rate.** `Strap.onHeartRate` gives BPM and R-R intervals about once a second, with nothing to turn on.
   `armRealtimeHR()` adds a second stream, read by `RealtimeSample`. `Strap.armRawStream()` turns on the
   raw sensor stream. Our straps send motion there (revision 21); `RealtimeRawSample` hands those records over
