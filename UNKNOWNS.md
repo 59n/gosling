@@ -285,8 +285,12 @@ behind them; in the others, *Remaining* is what is still open.
   valid SpO2 value at @82, and the strap's log showed optical settings other
   than the requested ones. After the restart the SpO2 bursts were back: the
   first about 1,172 s after the strap flagged sleep, then every 1,200 s, about
-  30 s each, which is the rhythm we measured too (19.6 and 20 minutes). It is
-  not proven that 61 was the cause. app610's limits: one strap, burst times
+  30 s each, which is the rhythm we measured too (19.6 and 20 minutes).
+  app610 restarted it with command 29 (REBOOT_STRAP) and an empty payload
+  (issue #8, 2026-12-31): the strap drops the link, comes back by itself and
+  keeps its stored history. Whether an empty battery clears it too is not
+  known, and we have not checked ourselves that the history stays. Gosling does
+  not send 29. It is not proven that 61 was the cause. app610's limits: one strap, burst times
   taken from log lines, and a log of only the last part of the bad night.
   None of our records were taken asleep: a whole night on an MG
   (2026-12-30), with nothing switched on, stored no revision 20 or 21 at all.
