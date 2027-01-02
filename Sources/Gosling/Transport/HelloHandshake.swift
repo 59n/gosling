@@ -29,7 +29,12 @@ struct HelloHandshake: Equatable {
         case giveUp(reportSilence: Bool)
     }
 
+    /// The hello revision to ask for. It starts at 3, the one that reports the
+    /// lock, and drops to 1 when the strap refuses that.
+    private(set) var revision: UInt8 = 3
+
     private var hellosSent = 0
+    private var hellosRefused = 0
     private var timeouts = 0
     private(set) var answered = false
     private var stopped = false
@@ -56,6 +61,24 @@ struct HelloHandshake: Equatable {
         extraAnswers = max(0, extraAnswers - 1)
     }
 
+    /// The strap answered a hello with a failure. Returns whether to ask again
+    /// now with revision 1.
+    ///
+    /// Firmware 50.41.1.0 refuses revision 3 and answers revision 1 (issue #9,
+    /// tried there on a 5.0). Only once per link: a strap that refuses
+    /// revision 1 too is asked again by the timer, never in a loop.
+    mutating func helloRefused() -> Bool {
+        guard hellosSent > hellosRefused else { return false } // none of ours
+        hellosRefused += 1
+        guard !answered else {
+            extraAnswers = max(0, extraAnswers - 1)
+            return false
+        }
+        guard revision != 1 else { return false }
+        revision = 1
+        return true
+    }
+
     /// A successful hello reply arrived. Returns whether to report it: false
     /// only for the late answers to hellos this handshake sent again itself,
     /// so one slow strap does not start an app's work twice.
@@ -66,7 +89,7 @@ struct HelloHandshake: Equatable {
             return false
         }
         answered = true
-        extraAnswers = max(0, hellosSent - 1)
+        extraAnswers = max(0, hellosSent - hellosRefused - 1)
         return true
     }
 

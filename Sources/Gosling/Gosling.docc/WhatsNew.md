@@ -2,6 +2,26 @@
 
 What each version of Gosling added, changed and fixed, newest first.
 
+## 0.4.2 (2 January 2027)
+
+**Added**
+
+- **A new link on request.** ``Strap/renewLink()`` replaces a link that is up but no longer delivers something, such as
+  live heart rate. It connects again only once the system has let go of the old link, and leaves a connect pending when
+  iOS suspends the app. If the old link would not go, ``Strap/onLinkProblem`` reports
+  ``Strap/LinkProblem/linkNotRenewed``. New: tried twice, on an MG from a Mac, on a link that was healthy.
+
+**Fixed**
+
+- **Straps on firmware 50.41 connect.** They refuse the newer form of the hello, and Gosling reported them as silent. It
+  now asks again in the older form (issue #9). ``Hello/lock`` is nil then, because that form does not report it.
+- **A sync with ``HistorySync/keepsRecords`` no longer stops too early.** The strap can send a burst without records that
+  names no place in its storage. Gosling took that for the end and reported "complete, 0 records" while history was
+  waiting. Nothing was lost: the next sync got it.
+- ``HistorySync/progress`` no longer jumps to the end at such a burst.
+
+**Upgrading from 0.4.1:** a `switch` over every ``Strap/LinkProblem`` without a `default` needs the new case.
+
 ## 0.4.1 (30 December 2026)
 
 **Added**

@@ -13,6 +13,8 @@ final class StrapLinkTests: XCTestCase {
         var isOpen = false, canWrite = false, radioHasTarget = false
         /// False: iOS does not know the strap, so finding it is a scan.
         var knowsStrap = true
+        /// False: the system still holds a connection to the strap.
+        var radioLinkIsGone = true
         var opens = 0, finds = 0, connects = 0, cancels = 0, discovers = 0, resubscribes = 0
         var writes: [(payload: [UInt8], withResponse: Bool)] = []
 
@@ -127,6 +129,90 @@ final class StrapLinkTests: XCTestCase {
         XCTAssertEqual(radio.hellos, 3)
         XCTAssertEqual(strap.phase, .connected)
         XCTAssertEqual(radio.cancels, 0)
+        strap.disconnect()
+    }
+
+    // MARK: A strap that refuses the revision-3 hello (issue #9)
+
+    /// The bundled reply, made into the shorter revision-1 form: a made-up
+    /// frame, no capture of firmware 50.41. The result is at offset 12 and the
+    /// body starts at 13.
+    private func olderHelloReply(result: UInt8) throws -> [UInt8] {
+        var payload = Array(try helloReply()[8..<120])
+        payload[4] = result
+        payload[5] = 1
+        return makeTestFrame(payload: payload).raw
+    }
+
+    /// The bytes the reporter of issue #9 sent to a 5.0 on 50.41.1.0, which
+    /// answered them.
+    func testTheRevision1HelloIsTheOneThatWorkedOnAStrap() {
+        XCTAssertEqual(Strap.clientHelloRevision1, Frame.build(command: 0x91, params: [1]))
+        XCTAssertEqual(Strap.clientHello, Frame.build(command: 0x91, params: [3]))
+        XCTAssertEqual(Array(Strap.clientHelloRevision1.suffix(4)), [0x01, 0x54, 0x9E, 0x8C])
+    }
+
+    func testARefusedHelloIsAskedAgainInTheOlderForm() throws {
+        let (strap, radio) = linked()
+        var hellos: [Hello] = [], problems: [Strap.LinkProblem] = []
+        strap.onHello = { hellos.append($0) }
+        strap.onLinkProblem = { problems.append($0) }
+        // The refusal can come before the answer to the write.
+        strap.ingestFrameBytes(try olderHelloReply(result: 0))
+        XCTAssertEqual(radio.writes.count, 1)
+        strap.commandWriteAnswered(nil)
+        XCTAssertEqual(radio.writes.map(\.payload), [Strap.clientHello, Strap.clientHelloRevision1])
+        XCTAssertEqual(hellos, [])
+
+        strap.ingestFrameBytes(try olderHelloReply(result: 2))
+        XCTAssertEqual(hellos, [], "pending is no answer and no refusal")
+        strap.ingestFrameBytes(try olderHelloReply(result: 1))
+        XCTAssertEqual(hellos.count, 1)
+        XCTAssertEqual(hellos.first?.firmware, "50.44.1.0", "the fields sit where they do in revision 3")
+        XCTAssertNil(hellos.first?.lock)
+        for _ in 0..<4 { strap.commandWriteAnswered(nil); strap.helloTimerFired() }
+        XCTAssertEqual(radio.commands, [0x91, 0x91, 0x0A, 0x0B], "the clock, and no more hellos")
+        XCTAssertEqual(problems, [])
+        strap.disconnect()
+    }
+
+    func testAStrapThatRefusesBothFormsIsReportedWithoutALoop() throws {
+        let (strap, radio) = linked()
+        var problems: [Strap.LinkProblem] = []
+        strap.onLinkProblem = { problems.append($0) }
+        for _ in 0..<5 {
+            strap.commandWriteAnswered(nil)
+            strap.ingestFrameBytes(try olderHelloReply(result: 0))
+        }
+        XCTAssertEqual(radio.writes.count, 2)
+        for _ in 0..<4 { strap.commandWriteAnswered(nil); strap.helloTimerFired() }
+        XCTAssertEqual(problems, [.strapError(.silentStrap)])
+        XCTAssertEqual(radio.hellos, 1, "revision 3 is not asked for again")
+        XCTAssertEqual(radio.writes.count, 4)
+        strap.disconnect()
+    }
+
+    /// A hello in the middle of a sync stops its data.
+    func testTheOlderHelloWaitsForARunningSync() throws {
+        let (strap, radio) = linked()
+        let session = strap.syncHistory()
+        strap.ingestFrameBytes(try olderHelloReply(result: 0))
+        for _ in 0..<4 { strap.commandWriteAnswered(nil) }
+        strap.helloTimerFired()
+        XCTAssertEqual(radio.commands.filter { $0 == 0x91 }.count, 1)
+        session.abort()
+        for _ in 0..<4 { strap.commandWriteAnswered(nil) }
+        strap.helloTimerFired()
+        XCTAssertEqual(radio.writes.last?.payload, Strap.clientHelloRevision1)
+        strap.disconnect()
+    }
+
+    func testTheNextLinkStartsWithRevision3Again() throws {
+        let (strap, radio) = linked()
+        strap.ingestFrameBytes(try olderHelloReply(result: 0))
+        strap.clearLinkReceiveState()
+        strap.sendHelloIfReady()
+        XCTAssertEqual(radio.writes.last?.payload, Strap.clientHello)
         strap.disconnect()
     }
 
@@ -921,6 +1007,194 @@ final class StrapLinkTests: XCTestCase {
         strap.bluetoothChanged(to: .poweredOn)
         XCTAssertEqual(strap.phase, .disconnected)
         XCTAssertEqual(radio.finds, 0)
+    }
+
+    // MARK: Renewing a link
+
+    /// A link that has been up long enough to renew.
+    private func settled() -> (Strap, FakeRadio) {
+        let (strap, radio) = linked()
+        strap.linkUpAt = .now - .seconds(60)
+        return (strap, radio)
+    }
+
+    func testRenewingConnectsOnlyOnceTheOldLinkIsGone() {
+        let (strap, radio) = settled()
+        var phases: [Strap.ConnectionPhase] = [], problems: [Strap.LinkProblem] = [], drops = 0
+        strap.onPhase = { phases.append($0) }
+        strap.onLinkProblem = { problems.append($0) }
+        strap.onDisconnect = { _ in drops += 1 }
+        XCTAssertTrue(strap.renewLink())
+        XCTAssertEqual(radio.cancels, 1)
+        XCTAssertFalse(strap.renewLink(), "one at a time")
+
+        // The app let go, but the system still holds the link: connecting now
+        // would only hand the same one back.
+        radio.radioLinkIsGone = false
+        strap.linkDropped(nil)
+        XCTAssertEqual(radio.connects, 1)
+        radio.radioLinkIsGone = true
+        strap.checkRenewal(generation: strap.connectionGeneration)
+        XCTAssertEqual(radio.connects, 2)
+        XCTAssertNil(strap.renewal)
+        XCTAssertNil(strap.cooldownHold)
+
+        radio.canWrite = false
+        linkUp(strap, radio)
+        XCTAssertEqual(phases, [.connecting, .connected])
+        XCTAssertEqual(radio.hellos, 2)
+        XCTAssertEqual(problems, [])
+        XCTAssertEqual(drops, 0, "the app asked for it")
+        strap.disconnect()
+    }
+
+    /// Gone from the list, but no word yet that our own link was dropped.
+    func testRenewingWaitsForTheDropItself() {
+        let (strap, radio) = settled()
+        strap.renewLink()
+        strap.checkRenewal(generation: strap.connectionGeneration)
+        XCTAssertEqual(radio.connects, 1)
+        strap.linkDropped(nil)
+        XCTAssertEqual(radio.connects, 2)
+        strap.disconnect()
+    }
+
+    func testRenewingLooksAgainByItself() async throws {
+        let (strap, radio) = settled()
+        radio.radioLinkIsGone = false
+        strap.renewLink()
+        strap.linkDropped(nil)
+        try await Task.sleep(for: .seconds(0.8))
+        XCTAssertEqual(radio.connects, 1)
+        radio.radioLinkIsGone = true
+        for _ in 0..<40 where radio.connects == 1 { try await Task.sleep(for: .seconds(0.1)) }
+        XCTAssertEqual(radio.connects, 2)
+        strap.disconnect()
+    }
+
+    /// Something else holds the link, or iOS wants to suspend the app: a
+    /// connect has to be pending then, and the app hears that it may be the
+    /// same link.
+    func testALinkThatWillNotGoIsReported() throws {
+        for suspended in [false, true] {
+            let (strap, radio) = settled()
+            var problems: [Strap.LinkProblem] = []
+            strap.onLinkProblem = { problems.append($0) }
+            radio.radioLinkIsGone = false
+            strap.renewLink()
+            strap.linkDropped(nil)
+            let generation = strap.connectionGeneration
+            if suspended {
+                strap.endRenewal(generation: generation)
+            } else {
+                strap.renewal = Strap.Renewal(startedAt: .now - .seconds(11), dropSeen: true)
+                strap.checkRenewal(generation: generation)
+            }
+            XCTAssertEqual(radio.connects, 2)
+            XCTAssertEqual(strap.phase, .connecting)
+            strap.endRenewal(generation: generation)
+            XCTAssertEqual(radio.connects, 2, "once")
+            linkUp(strap, radio)
+            XCTAssertEqual(problems, [.linkNotRenewed])
+            drop(strap, radio, after: 60)
+            linkUp(strap, radio)
+            XCTAssertEqual(problems.count, 1, "said once")
+            strap.disconnect()
+        }
+    }
+
+    /// The connect went out before the system said the old link was dropped.
+    func testALateDropAfterARenewalIsNotAFailure() {
+        let (strap, radio) = settled()
+        var drops = 0
+        strap.onDisconnect = { _ in drops += 1 }
+        strap.renewLink()
+        strap.endRenewal(generation: strap.connectionGeneration)
+        XCTAssertEqual(radio.connects, 2)
+        strap.linkDropped(nil)
+        XCTAssertEqual(strap.phase, .connecting, "no cooldown")
+        XCTAssertEqual(radio.connects, 3)
+        XCTAssertEqual(drops, 0)
+        var problems: [Strap.LinkProblem] = []
+        strap.onLinkProblem = { problems.append($0) }
+        linkUp(strap, radio)
+        XCTAssertEqual(problems, [], "the old link was gone after all")
+        strap.disconnect()
+    }
+
+    func testRenewingIsRefusedWhenItWouldDoHarm() {
+        let (fresh, freshRadio) = linked()
+        XCTAssertFalse(fresh.renewLink(), "a link this young is left alone")
+        XCTAssertEqual(freshRadio.cancels, 0)
+        fresh.disconnect()
+        XCTAssertFalse(fresh.renewLink(), "there is no link")
+
+        let (strap, radio) = settled()
+        let session = strap.syncHistory()
+        XCTAssertFalse(strap.renewLink())
+        session.abort()
+        strap.controlEcg(.start)
+        XCTAssertFalse(strap.renewLink())
+        XCTAssertEqual(radio.cancels, 0)
+        XCTAssertEqual(strap.phase, .connected)
+        strap.controlEcg(.stop)
+        XCTAssertTrue(strap.renewLink())
+        strap.disconnect()
+    }
+
+    func testAnEcgThatEndedWithItsLinkDoesNotBlockTheNextRenewal() {
+        let (strap, radio) = settled()
+        strap.controlEcg(.start)
+        drop(strap, radio, after: 60)
+        linkUp(strap, radio)
+        strap.linkUpAt = .now - .seconds(60)
+        XCTAssertTrue(strap.renewLink())
+        strap.disconnect()
+    }
+
+    func testDisconnectDuringARenewalEndsIt() {
+        let (strap, radio) = settled()
+        strap.renewLink()
+        let generation = strap.connectionGeneration
+        strap.disconnect()
+        strap.linkDropped(nil)
+        strap.endRenewal(generation: generation)
+        XCTAssertEqual(strap.phase, .disconnected)
+        XCTAssertEqual(radio.connects, 1)
+        XCTAssertNil(strap.cooldownHold)
+
+        // The same from inside the callback of the renewal itself.
+        let (other, otherRadio) = settled()
+        other.onPhase = { if $0 == .connecting { other.disconnect() } }
+        other.renewLink()
+        XCTAssertEqual(other.phase, .disconnected)
+        XCTAssertNil(other.renewal)
+        XCTAssertEqual(otherRadio.connects, 1)
+    }
+
+    func testBluetoothGoingOffDuringARenewal() {
+        let (strap, radio) = settled()
+        var problems: [Strap.LinkProblem] = []
+        strap.onLinkProblem = { problems.append($0) }
+        strap.renewLink()
+        strap.bluetoothChanged(to: .poweredOff)
+        XCTAssertNil(strap.renewal)
+        XCTAssertEqual(strap.phase, .connecting)
+        strap.bluetoothChanged(to: .poweredOn)
+        XCTAssertEqual(radio.connects, 2)
+        linkUp(strap, radio)
+        XCTAssertEqual(problems, [])
+        strap.disconnect()
+    }
+
+    func testRenewingWorksWithoutAutoReconnect() {
+        let (strap, radio) = settled()
+        strap.autoReconnect = false
+        strap.renewLink()
+        strap.linkDropped(nil)
+        XCTAssertEqual(radio.connects, 2)
+        XCTAssertEqual(strap.phase, .connecting)
+        strap.disconnect()
     }
 
     // MARK: The stuck-connect watchdog

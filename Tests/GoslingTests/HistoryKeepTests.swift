@@ -14,6 +14,11 @@ final class HistoryKeepTests: XCTestCase {
         var goesBack = true, emptyAfterGoingBack = false, silentAfterGoingBack = false
         var damagedPages: Set<Int64> = []
         var completeAt: Int64?
+        /// Bursts without records, whose END names no place, before the next page.
+        var placeless = 0
+        /// How many downloads are over right after such a burst.
+        var overAfterPlaceless = 0
+        private var placelessOpen = false
         private(set) var log: [(command: UInt8, params: [UInt8])] = []
         private var open = false, skip = false, mute = false
         private var inbox: [(UInt8, [UInt8])] = []
@@ -33,7 +38,10 @@ final class HistoryKeepTests: XCTestCase {
                 switch command {
                 case 0x14: open = false
                 case 0x16: burst()
-                case 0x17 where open:
+                case 0x17 where placelessOpen && params.dropFirst().allSatisfy { $0 == 0xFF }:
+                    placelessOpen = false
+                    if overAfterPlaceless > 0 { overAfterPlaceless -= 1; open = false; give(marker(3)) } else { burst() }
+                case 0x17 where open && !placelessOpen:
                     let new = HistoryBookmark(ackParams: params)!.position(capacity: UInt32(Self.ring))
                     if new > mark { mark = new; burst() } else if goesBack {
                         mark = new; open = false; skip = emptyAfterGoingBack; mute = silentAfterGoingBack
@@ -48,6 +56,12 @@ final class HistoryKeepTests: XCTestCase {
             if skip || mark > write { skip = false; open = false; give(marker(3)); return }
             open = true
             give(marker(1))
+            if placeless > 0 {
+                placeless -= 1
+                placelessOpen = true
+                give(marker(2, HistoryBookmark(page: .max, lap: .max)))
+                return
+            }
             if damagedPages.contains(mark) { session.takeDamage([0xAA, 0x01, 0x00]) }
             for i in 0..<3 { give(record(second: UInt32(mark * 14 + Int64(i)))) }
             give(marker(2, bookmark(mark + 1)))
@@ -99,6 +113,60 @@ final class HistoryKeepTests: XCTestCase {
         set(session)
         session.start()
         return session
+    }
+
+    /// Seen on an MG with 50.41.1.0 (2027-01-02): such a burst came first, was
+    /// taken for the end, and "complete, 0 records" was reported with about 600
+    /// pages waiting. That an ack makes the strap go on is from an MG capture of
+    /// 2026-12-15, where the next END was one page further both times.
+    func testABurstThatNamesNoPlaceDoesNotEndTheDownload() {
+        for keep in [true, false] {
+            for over in [0, 1] {
+                let strap = FakeStrap(mark: 9001, pages: 8)
+                strap.placeless = 1
+                strap.overAfterPlaceless = over
+                let session = sync(strap, keep: keep)
+                strap.run()
+                XCTAssertEqual(session.recordCount, keep ? 24 : 27, "keep \(keep), over \(over)")
+                XCTAssertEqual(events.last, .complete(records: session.recordCount))
+                XCTAssertEqual(strap.mark, keep ? 9001 : 9010)
+                XCTAssertEqual(session.isBookmarkBack, keep)
+            }
+        }
+    }
+
+    func testAStrapThatKeepsSendingNothingIsBelievedTheSecondTime() {
+        for hold in [false, true] {
+            let strap = FakeStrap(mark: 9001, pages: 8)
+            strap.placeless = 9
+            strap.overAfterPlaceless = 9
+            let session = sync(strap) { $0.holdAcks = hold }
+            strap.run()
+            while hold, session.acknowledgeBurst() { strap.run() }
+            XCTAssertEqual(events.last, .complete(records: 0))
+            XCTAssertEqual(strap.log.filter { $0.command == 0x16 }.count, 2)
+            XCTAssertEqual(strap.mark, 9001)
+        }
+    }
+
+    /// In the middle of a download it changes neither the progress nor the
+    /// place to go back to.
+    func testABurstThatNamesNoPlaceLeavesTheProgressAlone() throws {
+        let strap = FakeStrap(mark: 9001, pages: 8)
+        var fractions: [Double] = []
+        let session = sync(strap) { session in
+            let report = session.onEvent
+            session.onEvent = { event in
+                report?(event)
+                guard event == .burstEnd, let progress = session.progress else { return }
+                fractions.append(progress.fraction)
+                if fractions.count == 3 { strap.placeless = 1 }
+            }
+        }
+        strap.run()
+        XCTAssertEqual(fractions, [0.125, 0.25, 0.375, 0.375, 0.5, 0.625, 0.75, 0.875, 1])
+        XCTAssertEqual(session.recordCount, 24)
+        XCTAssertTrue(session.isBookmarkBack)
     }
 
     func testReadsEverythingAndPutsTheBookmarkBack() {

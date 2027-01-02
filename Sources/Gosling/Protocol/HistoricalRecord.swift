@@ -99,6 +99,7 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// 05:28), the strap flips to `asleep` nine minutes after lights-out
     /// and holds it for the whole ~4-hour night (16,286 records), and a
     /// 14-minute `up` blip at 09:31...09:45 matches a restless stretch.
+    /// `up` does not mean out of bed: see ``Stage/up``.
     ///
     /// The low nibble was first read as on-wrist and wake quality. Issue
     /// #7 (a second strap, ~93,000 records and 11 scored nights) showed
@@ -113,10 +114,16 @@ public struct HistoricalRecord: Equatable, Sendable {
             /// Awake but still (the strap's pre-sleep state).
             case still = 1
             /// Asleep. Observed from 05:37 on the Dec 15 overnight wear
-            /// (lights-out 05:28), held for the whole night.
+            /// (lights-out 05:28), held for the whole night. It can hold on
+            /// after waking: on an MG (2026-12-30) for about 20 minutes
+            /// after the wearer got up.
             case asleep = 2
-            /// Up (out of bed / restless). Observed as a 14-minute blip
-            /// at 09:31...09:45 on the Dec 15 overnight wear.
+            /// A break in the sleep, not proof of being out of bed.
+            /// Observed as a 14-minute blip at 09:31...09:45 on the Dec 15
+            /// overnight wear, and twice on an MG (2026-12-30, 18 and 14
+            /// minutes) while the wearer was in bed, possibly awake for part
+            /// of it: no steps, and almost no motion in the second one. The
+            /// name is our first reading of it, kept so apps do not break.
             case up = 3
         }
 
@@ -315,10 +322,14 @@ public struct HistoricalRecord: Equatable, Sendable {
     public let lightSetting: UInt16
 
     /// The SpO2 burst marker, raw: the byte at frame offset 79. It is 6
-    /// outside a measuring burst and one other value inside it: 178 on our
-    /// strap (all 360 burst records and no others) and 98 on a second strap
-    /// (issue #6). Compare it with 6, not with 178, since the value inside
-    /// differs by strap and why is open. The reading itself is ``sleepSpO2``.
+    /// outside a measuring burst and another value inside it: 178 on our
+    /// 5.0 (all 360 burst records and no others), 98 on a second strap
+    /// (issue #6), and both 2 and 98 on an MG, where it changed in the
+    /// middle of a burst (2026-12-30, 540 burst records). So the value is
+    /// not fixed per strap. What they share is that bit 2 (0x04) is clear.
+    /// One MG record outside a burst had it clear too, so to find burst
+    /// records test ``spo2Candidate`` for anything but 0. The reading
+    /// itself is ``sleepSpO2``.
     public let spo2BurstMarker: UInt8
 
     /// The byte at frame offset 10, raw: 128, 130 or 0 in our captures
@@ -390,14 +401,17 @@ public struct HistoricalRecord: Equatable, Sendable {
     /// The strap measures only while its sleep state is `asleep`: bursts
     /// of exactly 30 consecutive records every 20 minutes, the first one
     /// 19.6 minutes after the state turns `asleep` (both latches in our
-    /// Dec 15 overnight; 8 of 10 nights on a second strap, issue #6). No
+    /// Dec 15 overnight; 8 of 10 nights on a second strap, issue #6; all
+    /// three latches of a night on an MG, 1,173 s each, 2026-12-30). No
     /// awake record has ever carried a value (360 of 360 here, 8,490 of
     /// 8,490 over 13 nights there).
     ///
     /// Inside a burst, bytes outside 70...100 are status codes, not
     /// percentages: 2, 4, 8, 16, 32, 128, 136, 144, 160, 168 and the like,
     /// sometimes for a whole burst. 86 of our 360 burst bytes were such
-    /// codes; they are nil here and stay readable as ``spo2Candidate``.
+    /// codes, and 116 of 540 on an MG; they are nil here and stay readable
+    /// as ``spo2Candidate``. A percentage right beside a code can be off:
+    /// one MG burst came out of a run of codes with 95, 94, 89, 82.
     ///
     /// For one number per night, average the non-nil values inside the
     /// sleep window: on the second strap that mean matched the strap

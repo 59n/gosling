@@ -155,6 +155,8 @@ struct ContentView: View {
                     + "flash blue. Then disconnect here and connect again while they flash."
             case .strapError(.silentStrap):
                 problem = "The strap does not answer. Put it on your wrist and connect again after half a minute."
+            case .linkNotRenewed:
+                problem = "The old connection is still there. Close other apps that use the strap."
             default:
                 problem = "The strap's own service does not work on this link."
                 add("link problem: \(found)")

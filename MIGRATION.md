@@ -156,6 +156,8 @@ What an agent migrating a client can lean on without re-measuring:
   fresh hello. `disconnect()` is the only way out; `autoReconnect = false`
   turns the drop into a plain `.disconnected`, after which `connect(to:)`
   works again.
+- **A link that is up but gives no heart rate** can be replaced with
+  `Strap.renewLink()`, which waits until the system has let go of the old one.
 - **An unpaired strap is reported.** The strap refuses its own service until
   it is paired; `Strap.onLinkProblem` with `.pairingNeeded` tells your app, so it can ask the wearer to
   put the strap in pairing mode.

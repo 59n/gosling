@@ -50,14 +50,24 @@ import Foundation
     /// restoration key the app owns; the init is the only way to set it.
     public let restoreIdentifier: String?
 
-    /// The fixed 16-byte hello frame every session opens with, byte for
+    /// The 16-byte hello frame every session opens with, byte for
     /// byte: SOF, revision, length 8,
     /// routing app->strap, header CRC, then payload 23 00 91 03 (command,
     /// seq 0, hello, param 3 = "give me the revision-3 hello with lock
     /// info").
+    ///
+    /// Firmware 50.41.1.0 refuses revision 3. Gosling then asks for revision 1
+    /// by itself, and ``Hello/lock`` is nil.
     public static let clientHello: [UInt8] = [
         0xAA, 0x01, 0x08, 0x00, 0x00, 0x01, 0xE6, 0x71,
         0x23, 0x00, 0x91, 0x03, 0x2D, 0x35, 0x90, 0x62,
+    ]
+
+    /// The same frame asking for revision 1, for a strap that refuses
+    /// revision 3 (issue #9: answered by a 5.0 on 50.41.1.0).
+    static let clientHelloRevision1: [UInt8] = [
+        0xAA, 0x01, 0x08, 0x00, 0x00, 0x01, 0xE6, 0x71,
+        0x23, 0x00, 0x91, 0x01, 0x01, 0x54, 0x9E, 0x8C,
     ]
 
     /// Called when the hello reply parses. The strap's whole identity in one
@@ -101,6 +111,13 @@ import Foundation
     /// This source needs nothing armed: the strap sends it over the standard
     /// Bluetooth Heart Rate service, unbonded and at ~1 Hz. The other live
     /// source is ``RealtimeSample``, after ``armRealtimeHR()``.
+    ///
+    /// The strap has a setting for this, "broadcast heart rate", and remembers
+    /// it. While it is off no value comes, although the subscription is
+    /// accepted; ``armRealtimeHR()`` still delivers. Measured on an MG with
+    /// firmware 50.41.1.0 (2027-01-02): off, nothing for a minute on the wrist;
+    /// switched on, the first value within half a second. Gosling does not
+    /// change that setting.
     public var onHeartRate: ((Int, [Int]) -> Void)?
 
     /// Whether the strap should send its live heart rate (``onHeartRate``).
@@ -282,11 +299,18 @@ import Foundation
         /// The text says what went wrong.
         case serviceUnavailable(String)
         /// One of the failures ``StrapError`` names. Today only
-        /// ``StrapError/silentStrap``: three hellos in 30 seconds went
-        /// unanswered. Time in which a history sync runs does not count,
+        /// ``StrapError/silentStrap``: three hellos in 30 seconds
+        /// brought no usable answer. Time in which a history sync runs does not count,
         /// because no hello goes out then. A late answer still arrives on
         /// ``Strap/onHello``.
         case strapError(StrapError)
+        /// ``Strap/renewLink()`` could not make sure that the old link was
+        /// gone, so this one may be the same link with the same trouble.
+        ///
+        /// Another app on this device that is connected to the strap keeps the
+        /// link up: ask the user to close it. Switching Bluetooth off and on
+        /// ends the link for certain.
+        case linkNotRenewed
     }
 
     /// Called when the link is up but the strap's own service does not work on
@@ -386,8 +410,16 @@ import Foundation
         clockedThisLink = true
         return true
     }
-    /// True while the reconnect cooldown runs.
+    /// True while the reconnect cooldown runs, or a renewal waits for the old
+    /// link to go.
     var reconnectScheduled = false
+    /// The ``renewLink()`` under way, nil outside one.
+    var renewal: Renewal?
+    /// The connect of a renewal went out without proof that the old link was
+    /// gone. Reported when the link comes up.
+    var renewalUnproven = false
+    /// Whether an ECG session was started on this link and not stopped.
+    var ecgRunning = false
     /// Keeps the app awake during the cooldown, nil outside it.
     var cooldownHold: BackgroundHold?
     var manuallyDisconnected = false
@@ -592,6 +624,47 @@ import Foundation
         setPhase(.disconnected)
     }
 
+    /// Drops the link and makes a new one to the same strap, for a link that
+    /// is up but no longer delivers something.
+    ///
+    /// Seen once, on a 5.0 (2026-12-31): after two drops within a minute the
+    /// strap was connected, answered commands and gave its history, but sent
+    /// no live heart rate, neither on ``onHeartRate`` nor after
+    /// ``armRealtimeHR()``. Subscribing again did not help, nor did a restart
+    /// of the app that got the same link back from iOS. A new link did, at once.
+    ///
+    /// Gosling cannot tell such a link from a strap that is not worn, so when
+    /// to call this is up to your app: heart rate stays away for some 20
+    /// seconds while the strap is worn and somebody looks at the screen. When
+    /// a new link does not help, wait minutes before the next one.
+    ///
+    /// ``phase`` goes to ``ConnectionPhase/connecting`` and back to
+    /// ``ConnectionPhase/connected``, and ``onHello`` comes again.
+    /// ``onDisconnect`` is not called, and it works with ``autoReconnect`` off
+    /// too. Commands still waiting for their turn are dropped, and a live
+    /// stream you armed has to be armed again.
+    ///
+    /// Prefer it to ``disconnect()`` and ``connect(to:)`` with a pause of your
+    /// own: iOS can suspend the app in that pause, and then nothing is left
+    /// that brings the strap back. Without a pause, the system may hand back
+    /// the link you wanted to get rid of. Gosling connects once the system
+    /// holds no connection to the strap any more. When that has not
+    /// happened after 10 seconds, or iOS is about to suspend the app, it
+    /// connects all the same and reports ``LinkProblem/linkNotRenewed``.
+    ///
+    /// - Returns: false when nothing was done: no link is up, it has been up
+    ///   for less than ``LinkEtiquette/reconnectCooldown``, a history sync is
+    ///   running, or an ECG session was started with ``controlEcg(_:)`` and
+    ///   not stopped.
+    @discardableResult
+    public func renewLink() -> Bool {
+        guard ReconnectPolicy.mayRenew(linkLifetime: linkUpAt.map(Self.seconds(since:)),
+                                       historyRunning: historySession.map { !$0.finished } ?? false,
+                                       ecgRunning: ecgRunning) else { return false }
+        startRenewal()
+        return true
+    }
+
     /// Everything ``disconnect()`` does except telling the app.
     private func endConnection() {
         manuallyDisconnected = true
@@ -599,6 +672,7 @@ import Foundation
         // Invalidates a running cooldown, and tells code that is calling out
         // to the app right now that the connection is no longer its own.
         cancelCooldown()
+        renewalUnproven = false
         connectionGeneration += 1
         clearConnectWatchdog()
         radio.radioCancel()
@@ -630,6 +704,7 @@ import Foundation
         helloTimer?.invalidate()
         helloTimer = nil
         clockedThisLink = false
+        ecgRunning = false
         clockHeld = false
     }
 

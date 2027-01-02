@@ -38,8 +38,13 @@ extension Strap {
         batteryLevel = nil          // fresh battery for this link
         startHelloTimer()           // also covers a discovery that never answers
         radio.radioDiscover()
+        let unproven = renewalUnproven
+        renewalUnproven = false
+        let generation = connectionGeneration
         setPhase(.connected)
         refreshBond()               // looks for itself whether the link is still there
+        guard unproven, generation == connectionGeneration else { return }
+        onLinkProblem?(.linkNotRenewed)
     }
 
     // MARK: Dropping and failing
@@ -63,12 +68,15 @@ extension Strap {
         // nothing.
         if lateDropPossible {
             lateDropPossible = false
+            // After a renewal this can be the word it did not wait for.
+            if renewalUnproven, radio.radioLinkIsGone { renewalUnproven = false }
             if connectIssuedAt != nil { issueConnect() }
             return
         }
         // Bluetooth going away ended the attempt: it is held until power-on.
         // And during a cooldown nothing of ours is pending that could fail.
         guard !PowerPlan.isDown(bluetoothState), !reconnectScheduled else { return }
+        renewalUnproven = false // whatever comes up after this is a new link
         clearConnectWatchdog()
         clearLinkReceiveState()
         guard reportDrop(error) else { return }
@@ -92,6 +100,11 @@ extension Strap {
     /// The link dropped.
     func linkDropped(_ error: Error?) {
         guard linkUpAt != nil else {
+            if renewal != nil {
+                renewal?.dropSeen = true
+                checkRenewal(generation: connectionGeneration)
+                return
+            }
             // The watchdog's cancel can answer as a disconnect too, and so can
             // an attempt that failed. Otherwise this is the late echo of a
             // drop that was handled when Bluetooth went away: once is enough.
@@ -197,13 +210,74 @@ extension Strap {
         issueConnect()
     }
 
-    /// Ends a running cooldown without connecting.
+    /// Ends a running cooldown or renewal without connecting.
     func cancelCooldown() {
         guard reconnectScheduled else { return }
         reconnectScheduled = false
+        // The word about the link we dropped may still come.
+        if let renewal, !renewal.dropSeen { lateDropPossible = true }
+        renewal = nil
         connectionGeneration += 1
         cooldownHold?.release()
         cooldownHold = nil
+    }
+
+    // MARK: Renewing a link
+
+    /// A ``renewLink()`` that waits for the old link to be gone.
+    struct Renewal {
+        var startedAt = ContinuousClock.now
+        /// Whether the system told us that the link was dropped.
+        var dropSeen = false
+    }
+
+    /// Drops the link on purpose and waits until it is gone. Runs as a
+    /// cooldown, so all that ends one ends this too: Bluetooth going away,
+    /// ``disconnect()``, ``connect(to:)``.
+    func startRenewal() {
+        let lifetime = endLink() ?? 0
+        isRepair = false // the app asks for this link, whatever autoReconnect says
+        renewalUnproven = false
+        reconnectScheduled = true
+        renewal = Renewal()
+        connectionGeneration += 1
+        let generation = connectionGeneration
+        cooldownHold = BackgroundHold(seconds: ReconnectPolicy.renewalLimit + 5) { [weak self] in
+            self?.endRenewal(generation: generation)
+        }
+        radio.radioCancel()
+        checkRenewalLater(generation: generation)
+        setPhase(.connecting)
+        guard generation == connectionGeneration else { return }
+        onLog?("renewing the link after \(Int(lifetime))s up")
+    }
+
+    private func checkRenewalLater(generation: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + ReconnectPolicy.renewalPoll) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.renewal != nil, generation == self.connectionGeneration else { return }
+                self.checkRenewal(generation: generation)
+                if self.renewal != nil, generation == self.connectionGeneration {
+                    self.checkRenewalLater(generation: generation)
+                }
+            }
+        }
+    }
+
+    /// Connects once the old link is gone, or when it takes too long.
+    func checkRenewal(generation: Int) {
+        guard let renewal, generation == connectionGeneration else { return }
+        let gone = renewal.dropSeen && radio.radioLinkIsGone
+        guard gone || Self.seconds(since: renewal.startedAt) >= ReconnectPolicy.renewalLimit else { return }
+        endRenewal(generation: generation)
+    }
+
+    /// Leaves the connect pending. Also what iOS makes us do when it is about
+    /// to suspend the app: an old link is better than none.
+    func endRenewal(generation: Int) {
+        guard let renewal, generation == connectionGeneration else { return }
+        renewalUnproven = !(renewal.dropSeen && radio.radioLinkIsGone)
+        endCooldown(generation: generation)
     }
 
     // MARK: Bluetooth power
@@ -257,6 +331,7 @@ extension Strap {
 
     /// Forgets a pending attempt or a running cooldown.
     private func holdAttempt() {
+        renewalUnproven = false // Bluetooth takes the old link with it
         if connectIssuedAt != nil { lateDropPossible = true }
         cancelCooldown()
         clearConnectWatchdog()
@@ -418,7 +493,7 @@ extension Strap {
         writeTimer = nil
         let answer = commandWrites.answered(refused: error != nil)
         if let retry = answer.retry {
-            if handshake.answered, retry == Data(Self.clientHello) {
+            if handshake.answered, Self.isHello(retry) {
                 handshake.repeatRefused() // answered meanwhile: no second try
             } else {
                 radio.radioWrite(retry, withResponse: false)
@@ -456,10 +531,25 @@ extension Strap {
     /// Queues a hello ahead of every waiting command, unless one is still on
     /// its way to the strap.
     private func askHello() {
-        let hello = Data(Self.clientHello)
+        let hello = Data(handshake.revision == 1 ? Self.clientHelloRevision1 : Self.clientHello)
         guard radio.radioCanWrite, !commandWrites.contains(hello) else { return }
         handshake.helloSent()
         writeCommand(hello, first: true)
+    }
+
+    private static func isHello(_ payload: Data) -> Bool {
+        payload == Data(clientHello) || payload == Data(clientHelloRevision1)
+    }
+
+    /// The strap refused a hello: asks for revision 1 when it was revision 3
+    /// (`HelloHandshake.helloRefused()`). During a history sync it only changes
+    /// what the timer asks for afterwards, because a hello in the middle of a
+    /// sync stops its data.
+    func helloRefused() {
+        guard handshake.helloRefused() else { return }
+        if commandWrites.withdraw(Data(Self.clientHello)) { handshake.helloWithdrawn() }
+        if historySession?.finished ?? true { askHello() }
+        onLog?("the strap refused the revision-3 hello, asking for revision 1")
     }
 
     /// A successful hello reply arrived. A hello that still waits for its turn
@@ -467,7 +557,9 @@ extension Strap {
     ///
     /// - Returns: whether to report the reply (`HelloHandshake`).
     func helloAnswered() -> Bool {
-        if commandWrites.withdraw(Data(Self.clientHello)) { handshake.helloWithdrawn() }
+        for hello in [Self.clientHello, Self.clientHelloRevision1] where commandWrites.withdraw(Data(hello)) {
+            handshake.helloWithdrawn()
+        }
         return handshake.answerArrived()
     }
 

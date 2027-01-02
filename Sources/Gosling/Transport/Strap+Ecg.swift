@@ -74,7 +74,9 @@ extension Strap {
     ///   connected.
     @discardableResult
     public func controlEcg(_ control: EcgControl) -> UInt8? {
-        send(command: 124, params: [0x01, control.rawValue])
+        let seq = send(command: 124, params: [0x01, control.rawValue])
+        if seq != nil { ecgRunning = control != .stop }
+        return seq
     }
 
     /// Stops a historical offload that is in flight (command 20).

@@ -20,23 +20,21 @@ client? [MIGRATION.md](MIGRATION.md) maps what you know onto Gosling.
 
 ## What's new
 
+**0.4.2**
+- `Strap.renewLink()` replaces a link that is up but no longer delivers something, such as live heart rate.
+- Straps on firmware 50.41, which refuse the newer hello, now connect instead of being reported as silent.
+
 **0.4.1**
 - Download progress: `HistorySync.progress` says how far a history download is and how much is still to come.
 - Reading without removing: `HistorySync.keepsRecords` leaves the history on the strap for another app. New, and off
   unless you turn it on.
-
-**0.4.0**
-- `Strap.onLinkProblem` tells your app why a strap does not work, such as a missing pairing. `Strap.onPowerChange`
-  reports Bluetooth going on and off.
-- History sync ends with `.stalled` when the strap goes quiet, and acks only what arrived whole.
-- Every stored record carries its whole frame.
 
 Coming from 0.3.8? A `switch` over every `HistorySync.Event` needs the new `.stalled` case; the rest is in
 [MIGRATION.md](MIGRATION.md#from-gosling-038-or-earlier). Every version is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What's in it
 
-Version 0.4.1. Everything below exists and has tests.
+Version 0.4.2. Everything below exists and has tests.
 
 - **`Strap` and `StrapBrowser`** handle Bluetooth: scan, connect, and the hello handshake runs by itself.
   The strap's identity arrives in one `Hello`. `Strap.phase` (connecting, connected, reconnecting,
@@ -96,9 +94,10 @@ Version 0.4.1. Everything below exists and has tests.
 
 ## Compatibility
 
-- **Tested on three straps and two firmware versions**: a WHOOP 5.0 and two MGs, on 50.43.2 and 50.44.1.0.
+- **Tested on three straps and three firmware versions**: a WHOOP 5.0 and two MGs, on 50.41.1.0 (one MG), 50.43.2 and 50.44.1.0.
   All use the same wire format. Live steps need firmware 50.44 or newer; nothing else is known to depend on
-  the version.
+  the version, except the hello: 50.41 refuses the newer form, so Gosling falls back to the older one. It was
+  reported on a 5.0 and tested on an MG, both on 50.41.1.0.
 - **Whether a strap is locked depends on its firmware, not on Gosling.** A strap on firmware without the lock
   works out of the box. A locked strap answers the hello and then refuses history and live streams. Gosling
   doesn't unlock straps or change firmware. The lock state is in `Hello.lock`, so your app can tell the wearer.

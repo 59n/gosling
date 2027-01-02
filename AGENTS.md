@@ -11,7 +11,7 @@ A Swift package (library product `Gosling`, iOS 16+ / macOS 13+) that speaks
 the WHOOP 5.0 / MG strap's Bluetooth protocol: scanning, the hello
 handshake, live heart rate, the raw waveform stream, the historical
 offload and buzz/alarm. Every constant carries the measurement behind it.
-v0.4.1.
+v0.4.2.
 
 ## Read order
 
@@ -90,6 +90,10 @@ need.
   `isBookmarkBack` says whether it worked. Read "Reading without removing" in the `HistorySync` doc comment first.
   To stop such a session early set `stopAfterRecords = 0`, not `abort()`: in the middle of a burst the strap does not
   go back. Tried on one MG, not yet on a 5.0.
+- **A link can be up and still give no live heart rate** (once, on a 5.0). Subscribing again or relaunching the app
+  does not cure it, a new link does: `Strap.renewLink()`. Do not build it from `disconnect()`, a timer and
+  `connect(to:)`: iOS can suspend the app in between. When to call it is the app's decision, because a strap that is
+  not worn is silent too.
 - **The strap must be paired.** Without a pairing the link comes up and the
   strap's own service refuses it: handle `Strap.onLinkProblem` with `.pairingNeeded`.
 

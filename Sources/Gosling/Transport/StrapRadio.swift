@@ -18,6 +18,9 @@
     func radioConnect()
     /// Drops the target's link or its pending connect.
     func radioCancel()
+    /// Whether the system holds no connection to the target any more, for this
+    /// app or another one.
+    var radioLinkIsGone: Bool { get }
     /// Starts the service discovery on the fresh link.
     func radioDiscover()
     /// Subscribes again to the strap's own channels that are not notifying.
@@ -99,6 +102,15 @@ extension Strap: StrapRadio {
         manager?.cancelPeripheralConnection(target)
     }
 
+    var radioLinkIsGone: Bool {
+        guard let manager, let target else { return true }
+        guard target.state == .disconnected else { return false }
+        // Our own state only says that this app let go. The system can hold
+        // the connection a while longer, or for another app.
+        return !manager.retrieveConnectedPeripherals(withServices: [Channel.service, Channel.heartRateService])
+            .contains { $0.identifier == target.identifier }
+    }
+
     func radioDiscover() {
         // Discover EVERYTHING, not just the fd4b service: asking for
         // [Channel.service] alone means 180D can never appear in
@@ -123,7 +135,8 @@ extension Strap: StrapRadio {
     }
 }
 
-/// Asks iOS not to suspend the app while the reconnect cooldown runs.
+/// Asks iOS not to suspend the app while the reconnect cooldown runs, or a
+/// ``Strap/renewLink()``.
 ///
 /// A timer stops while the app is suspended, and with no connect pending
 /// nothing would ever wake the app again. iOS grants some time, not always the

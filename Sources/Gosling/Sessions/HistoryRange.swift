@@ -17,9 +17,11 @@ public struct HistoryBookmark: Hashable, Codable, Sendable {
         self.lap = lap
     }
 
-    /// From an ack's parameters: `01`, page, lap.
+    /// From an ack's parameters: `01`, page, lap. Nil when they name no place:
+    /// eight times `FF`, the END of a burst without records (see
+    /// ``HistoryEvent``).
     init?(ackParams: [UInt8]) {
-        guard ackParams.count == 9 else { return nil }
+        guard ackParams.count == 9, ackParams.dropFirst().contains(where: { $0 != 0xFF }) else { return nil }
         self.init(page: Frame.le32(ackParams, 1), lap: Frame.le32(ackParams, 5))
     }
 

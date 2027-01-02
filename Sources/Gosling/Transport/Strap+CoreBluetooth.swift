@@ -486,11 +486,18 @@ extension Strap: CBPeripheralDelegate {
                 if let session, let marker = frame.historyEvent {
                     settleBuffers(before: marker, on: channel, for: session)
                 }
-                if frame.kind == .response, frame.command == 0x91, frame.response?.result == .success {
-                    // Answered, only not in a form Gosling can read: asking
-                    // again would bring the same.
-                    _ = helloAnswered()
-                    onLog?("a hello reply Gosling cannot read")
+                if frame.kind == .response, frame.command == 0x91, let result = frame.response?.result {
+                    switch result {
+                    case .success:
+                        // Answered, only not in a form Gosling can read: asking
+                        // again would bring the same.
+                        _ = helloAnswered()
+                        onLog?("a hello reply Gosling cannot read")
+                    case .failure, .unsupported:
+                        helloRefused()
+                    case .pending:
+                        break // the real answer follows
+                    }
                 }
                 session?.take(frame)
                 // The app may have given up the link in one of those callbacks.

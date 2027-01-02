@@ -38,6 +38,18 @@ enum ReconnectPolicy {
         return .connectNow
     }
 
+    /// How long a ``Strap/renewLink()`` waits for the old link to be gone.
+    static let renewalLimit: TimeInterval = 10
+    /// How often it looks.
+    static let renewalPoll: TimeInterval = 0.5
+
+    /// Whether a link may be renewed now. A link younger than the cooldown is
+    /// left alone, because replacing links that fast is what the cooldown was
+    /// measured for. So is one that carries a download or an ECG reading.
+    static func mayRenew(linkLifetime: TimeInterval?, historyRunning: Bool, ecgRunning: Bool) -> Bool {
+        step(linkLifetime: linkLifetime) == .connectNow && !historyRunning && !ecgRunning
+    }
+
     /// Whether a FAILED connect attempt schedules a retry instead of ending
     /// in the terminal ``ConnectionPhase/failed(_:)``.
     ///

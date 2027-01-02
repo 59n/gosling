@@ -21,7 +21,7 @@ public enum StrapError: Error, Equatable, Sendable {
     /// is the same both times: wait out the cooldown, or wait for a wrist.
     case deadLink
 
-    /// Connected, and the strap never answered the hello.
+    /// Connected, and the strap never gave a usable answer to the hello.
     ///
     /// Distinct from ``deadLink``: here even the hello never lands. Seen
     /// with a deeply asleep strap (writes do not even arrive) and with a
@@ -29,7 +29,7 @@ public enum StrapError: Error, Equatable, Sendable {
     ///
     /// Reported on ``Strap/onLinkProblem`` as
     /// ``Strap/LinkProblem/strapError(_:)``, after three hellos in 30 seconds
-    /// went unanswered.
+    /// without a usable answer.
     case silentStrap
 
     /// A write that never landed at all: the BLE write was accepted by the

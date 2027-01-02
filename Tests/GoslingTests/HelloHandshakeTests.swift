@@ -46,6 +46,30 @@ final class HelloHandshakeTests: XCTestCase {
         XCTAssertTrue(handshake.answerArrived(), "so this is one somebody else asked for")
     }
 
+    func testARefusedHelloFallsBackToRevision1Once() {
+        var handshake = HelloHandshake()
+        XCTAssertFalse(handshake.helloRefused(), "no hello of ours went out on this link")
+        XCTAssertEqual(handshake.revision, 3)
+        handshake.helloSent()
+        XCTAssertTrue(handshake.helloRefused())
+        XCTAssertEqual(handshake.revision, 1)
+        handshake.helloSent()
+        XCTAssertFalse(handshake.helloRefused(), "refused too: the timer asks, not a loop")
+        XCTAssertEqual(ranOut(&handshake), .askAgain)
+    }
+
+    /// Two revision-3 hellos went out before the first refusal came.
+    func testRefusalsBringNoExtraAnswer() {
+        var handshake = HelloHandshake()
+        handshake.helloSent()
+        handshake.helloSent()
+        XCTAssertTrue(handshake.helloRefused())
+        handshake.helloSent()
+        XCTAssertTrue(handshake.answerArrived())
+        XCTAssertFalse(handshake.helloRefused(), "the late one")
+        XCTAssertTrue(handshake.answerArrived(), "so this is one somebody else asked for")
+    }
+
     func testARefusalForPairingSubscribesAgainAndEndsWithoutASecondReport() {
         var handshake = HelloHandshake()
         handshake.helloSent()

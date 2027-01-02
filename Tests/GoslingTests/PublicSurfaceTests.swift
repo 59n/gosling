@@ -16,7 +16,7 @@ final class PublicSurfaceTests: XCTestCase {
     /// conformance itself is public; they carry no strap commands.
     private let allowedNames: Set<String> = [
         // Lifecycle
-        "connect", "disconnect",
+        "connect", "disconnect", "renewLink",
         // Curated commands (the harmless-by-construction surface)
         "armRealtimeHR", "disarmRealtimeHR", "armRawStream", "armWrites", "stopRawStream",
         "toggleLiveSteps", "syncHistory", "setClock",

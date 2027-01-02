@@ -4,7 +4,7 @@ The 5.0 and MG strap protocol, as Gosling speaks it.
 
 Everything Gosling knows about the wire, in one place: the Bluetooth services, the frame format, every
 command Gosling sends, every packet the strap sends back, and how a history sync runs. Most of it was
-measured on our own straps (a 5.0 and two MGs, firmware 50.43.2 and 50.44.1.0); where something rests on
+measured on our own straps (a 5.0 and two MGs, firmware 50.41.1.0, 50.43.2 and 50.44.1.0); where something rests on
 someone else's report, it says so. Tests and fixtures in this repo pin the byte layouts Gosling decodes, not
 every number quoted here. What is still unknown is in
 [UNKNOWNS.md](https://github.com/59n/gosling/blob/main/UNKNOWNS.md); the
@@ -140,6 +140,8 @@ The 4.0's haptics command (79) is refused by the 5.0/MG with result `0x03`; `0x1
    serial, firmware version, battery (tenths of a percent, u32), charging, a version hash (the same
    on every strap with that firmware), a strap signature (unique to the strap: treat it like the serial), whether it is on the wrist and, in revision-3 replies of at least 111 bytes, the
    **lock state**.
+   Firmware 50.41.1.0 refuses revision 3 with result `0x00` (reported in issue #9). Gosling then asks for
+   revision 1 (`23 00 91 01`) on the same link. That reply has the same fields, without the lock state.
    Without an answer Gosling sends the hello again after 10 and after 20 seconds. After 30 seconds it stops asking
    and reports `StrapError.silentStrap` through `Strap.onLinkProblem`; a late answer still counts. While a history
    sync runs no hello is sent, because one in the middle of it stops the data.
@@ -212,6 +214,10 @@ These are Gosling's rules for the ack, since a wrong one loses records:
   is still half received on another characteristic does not count as damage, unless too little of it has arrived to
   tell its type. The burst is then refused once without a `damagedFrame`. So is the first burst of a sync when damaged bytes
   came before its START, because the START may have been held up behind them.
+- **An END can name no place.** All eight token bytes are `FF` then. The five such bursts we looked into (a 5.0 and an MG in
+  December 2026, an MG on 50.41.1.0 in January 2027, which did the same on 50.44.1.0) held no records, only events and console text or nothing. It is
+  acked like any other: twice in the middle of a dump the strap then went on with the very next page. It is never
+  taken for a bookmark. If the strap then says COMPLETE while `0x22` named more than one waiting page, Gosling asks once more.
 - **The same END again is acked again.** When the END of the last acked burst comes once more with nothing new since,
   the strap missed the ack. While an app still holds that ack, the repeat is ignored. It does not count as a sign of
   life for the 30-second limit below.
@@ -337,7 +343,7 @@ full layout and evidence are in UNKNOWNS.md.
 | 71–72 | i16 | temperature channel 2, °C × 10 |
 | 73–74 | 2 | skin temperature, °C × 100 |
 | 75–76 | 2 | the optical sensor's light setting, in steps of 16; bits 13 to 15 are flags seen while it changes, and bit 12 may be one too (see below) |
-| 79 | 1 | SpO2 burst marker: one value inside a burst, 6 otherwise; the value differs by strap |
+| 79 | 1 | SpO2 burst marker: 6 outside a burst, another value with bit 2 clear inside one (see below) |
 | 81 | 1 | the strap's own sleep state: bits 4–5 stage, bits 2–3 sustained walk, bits 0–1 movement (see below) |
 | 82 | 1 | SpO2, percent (70–100); 0 = no measurement, other values are status codes (see below) |
 | 106, 107 | 1 each | optical baseline, two channels; 255 = no reading |
@@ -371,12 +377,14 @@ over 10 nights (issue #6).
 
 **SpO2 (82).** Measured only while the strap's sleep state is `asleep`, in bursts of 30 consecutive
 records every 20 minutes. The first burst starts 19.6 minutes after the state turns `asleep` (both latches
-on our Dec 15 night; 8 of 10 nights on a second strap), so a 20-minute timer seems to start at the latch.
+on our Dec 15 night; 8 of 10 nights on a second strap; all three on an MG, 1,173 s each), so a 20-minute timer seems to start at the latch.
 No awake record has carried a value on either strap. Inside a burst, values outside 70–100 are status
-codes, not percentages (2, 4, 8, 16, 32, 128, 136, 144, 160, 168 …; 86 of our 360 burst bytes), sometimes
-for a whole burst. The mean of the 70–100 values in the sleep window matched the strap maker's nightly SpO2
+codes, not percentages (2, 4, 8, 16, 32, 128, 136, 144, 160, 168 …; 86 of our 360 burst bytes, 116 of 540 on an MG), sometimes
+for a whole burst. A percentage right beside a code can be off. The mean of the 70–100 values in the sleep window matched the strap maker's nightly SpO2
 figure to 0.09 points on average over 10 nights on the second strap. Offset 79 marks the burst records:
-178 on our strap (360 of 360, both ways), 98 on the second; 6 otherwise on both.
+178 on our 5.0 (360 of 360, both ways), 98 on the second, 6 otherwise on both. On an MG (2026-12-30) it was 2 and
+later 98, changing in the middle of a burst, so the value is not fixed per strap. All of them have bit 2 (`0x04`)
+clear, but so did one MG record outside a burst: a value other than 0 at offset 82 is the surer sign of a burst.
 
 **Offset 75–76.** A u16 in steps of 16 (every one of our records) that follows how the strap sits, not
 sleep: on a second strap 1,888–2,400 on the wrist, 1,104 on a bicep band, 848 with the band tightened and
@@ -392,7 +400,9 @@ offset in the raw optical record (revision 20) of the same second, in 513 of 513
 with drive 1,400 and offset 0, 2,640 with 2,750 and 800, 2,400 with 2,200 and 1,600. The strap picks again
 when it recalibrates, often after a change of fit, but a loose and a tight strap can also read the same.
 
-**Sleep state (81).** Bits 4–5 are the strap's sleep stage. The low nibble was first read as on-wrist
+**Sleep state (81).** Bits 4–5 are the strap's sleep stage: 0 awake, 1 still, 2 asleep, 3 a break in the sleep. Gosling
+calls 3 `up`, but on an MG it came twice while the wearer was in bed, without a step. Stage 2 can hold on after
+waking, for about 20 minutes on that same night. The low nibble was first read as on-wrist
 (bits 0–1) and wake quality (bits 2–3); both readings were wrong (issue #7, checked on our 56,693
 records). Bits 2–3 are a sustained-walking level: never set outside `awake`, and offset 63 reads walk on
 95% of the seconds where they read 3. Bit 0 follows movement: set seconds are walking 22% of the time

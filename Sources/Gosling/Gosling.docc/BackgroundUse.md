@@ -65,6 +65,19 @@ for good (a released manager is not restored).
   Gosling connects anew, unless you switched ``Strap/autoReconnect`` off
   meanwhile.
 
+## A link that is up but gives no heart rate
+
+It happened once, on a 5.0: the strap was connected, answered commands and
+gave its history, but sent no live heart rate until a new link was made. iOS
+hands the old link back to an app it relaunches, so a restart does not cure
+it. ``Strap/renewLink()`` does the whole step: it drops the link, waits until
+the system holds it no more, and leaves a connect pending that iOS keeps while
+the app is suspended. When the old link would not go,
+``Strap/onLinkProblem`` reports ``Strap/LinkProblem/linkNotRenewed``.
+
+A strap that is not worn sends no heart rate either. Gosling cannot tell the
+two apart, so your app decides when to call it.
+
 ## The first connect needs a pairing
 
 The strap's own service answers only over a paired link. On an unpaired one

@@ -17,6 +17,12 @@ import Foundation
 /// last 4  4     CRC32
 /// ```
 ///
+/// An END can have `FF` in all eight bytes of sector and offset: a burst that
+/// named no place. The five we looked into (December 2026 on a 5.0 and an MG,
+/// January 2027 on an MG with firmware 50.41.1.0) held no records, only events
+/// and console text or nothing at all. It is acked like any other. Twice in
+/// the middle of a download the strap then went on with the very next page.
+///
 /// ``HistorySync`` reads these for you. Get one from a frame with
 /// ``Frame/historyEvent``.
 public struct HistoryEvent: Equatable, Sendable {
@@ -435,6 +441,8 @@ public struct HistoryEvent: Equatable, Sendable {
     private var lastRecordTime: Date?
     /// Whether the download was already asked for once more.
     private var askedAgain = false
+    /// The same, after a download that was over before it named a place.
+    private var askedAgainAfterNothing = false
     /// An END came before the first START. Right after an interrupted burst
     /// the strap can send that burst's END again and then wait, without its
     /// records. Seen on an MG (1 of 667 recorded downloads) and on a 5.0 whose
@@ -508,22 +516,31 @@ public struct HistoryEvent: Equatable, Sendable {
         guard !finished, let params = heldAck else { return false }
         heldAck = nil
         let capReached = stopAfterRecords.map { recordCount >= $0 } ?? false
+        // Nil for a burst that names no place: its ack moves nothing, and the
+        // strap waits for it before it goes on.
+        let mark = HistoryBookmark(ackParams: params)
         if keepsRecords {
-            guard let range, checkedBookmark != nil, let mark = HistoryBookmark(ackParams: params) else {
+            guard let range, checkedBookmark != nil else {
                 // No bookmark to go back to, so an ack would free the records.
                 stopDump()
                 finish(with: .stalled)
                 return false
             }
-            if completeWaiting || capReached || range.pagesLeft(after: mark) <= 0 {
+            let allRead = mark.map { range.pagesLeft(after: $0) <= 0 } ?? false
+            if capReached || allRead || (completeWaiting && !endedWithNothing) {
                 putBookmarkBack(dumpIsOpen: !completeWaiting)
                 return true
             }
         }
         send(Command.acknowledge, params)
-        hasAcked = true
-        strapBookmark = HistoryBookmark(ackParams: params)
-        if completeWaiting {
+        if let mark {
+            hasAcked = true
+            strapBookmark = mark
+        }
+        if completeWaiting, endedWithNothing {
+            completeWaiting = false
+            askAfterNothing()
+        } else if completeWaiting {
             finish(with: .complete(records: recordCount))
         } else if capReached {
             send(Command.abortDump, [0x00])
@@ -767,8 +784,10 @@ public struct HistoryEvent: Equatable, Sendable {
         strayRecordSeen = false
         lastAccepted = ackParams
         heldAck = ackParams
-        reached = HistoryBookmark(ackParams: ackParams)
-        reachedTime = lastRecordTime
+        if let mark = HistoryBookmark(ackParams: ackParams) {
+            reached = mark
+            reachedTime = lastRecordTime
+        }
         stopWatching() // the strap now waits for us
         onEvent?(.burstEnd)
         // The handler may have acked, or ended the session: then nothing is
@@ -788,17 +807,30 @@ public struct HistoryEvent: Equatable, Sendable {
             refuseBurst(ackParams: nil)
         } else if heldAck != nil {
             completeWaiting = true // the last burst can still be acked
-        } else if stage == .beforeFirstBurst, !askedAgain, let range, range.pagesWaiting > 1 {
-            // Reported by another project for 50.44.1.0: the first download
-            // after the bookmark was put back is empty. Not seen by us.
-            askedAgain = true
-            send(Command.startDump, [0x00])
+        } else if endedWithNothing {
+            askAfterNothing()
         } else if keepsRecords, bookmarkMoved, stage != .beforeFirstBurst {
             putBookmarkBack(dumpIsOpen: false)
         } else {
             isBookmarkBack = keepsRecords && checkedBookmark != nil && !bookmarkMoved
             finish(with: .complete(records: recordCount))
         }
+    }
+
+    /// Whether the strap says it is done, while no burst named a place and its
+    /// own numbers say that history is waiting. Believed the second time.
+    ///
+    /// Another project reported it for 50.44.1.0: the first download after the
+    /// bookmark was put back is empty.
+    private var endedWithNothing: Bool {
+        !askedAgainAfterNothing && reached == nil && (range?.pagesWaiting ?? 0) > 1
+    }
+
+    private func askAfterNothing() {
+        askedAgainAfterNothing = true
+        stage = .beforeFirstBurst
+        send(Command.startDump, [0x00])
+        startWatching()
     }
 
     private func finish(with event: Event?) {

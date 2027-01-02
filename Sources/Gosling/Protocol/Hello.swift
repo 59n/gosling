@@ -32,8 +32,9 @@ public struct Hello: Equatable, Sendable {
     public let strapSignatureHex: String?
 
     /// The lock state, when the reply carried one (revision 3 replies with a
-    /// body of at least 111 bytes do). Nil on any other revision: its layout
-    /// has not been seen, so the bits could mean something else.
+    /// body of at least 111 bytes do). Nil on any other revision. That
+    /// includes revision 1, which Gosling asks for when a strap refuses
+    /// revision 3: nil means "not reported", not "unlocked".
     public let lock: LockState?
 
     /// Whether the strap reported itself on-wrist.

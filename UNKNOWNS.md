@@ -73,7 +73,13 @@ behind them; in the others, *Remaining* is what is still open.
   (`HistoricalRecord.spo2BurstMarker`) marks exactly the records
   inside an SpO2 burst (178 here, 360/360 both ways; 98 on a second strap,
   issue #6; 6 otherwise on both), with @78/@80 flipping in the same
-  records. @75..76 is a u16 in steps of 16 that follows how the strap sits
+  records. On an MG (2026-12-30) the three bytes @78..80 were 12, 6, 12
+  outside a burst and first 7, 2, 7, later 11, 98, 6 inside one, changing in
+  the middle of a burst. So the value is not fixed per strap. Bit 2 of @79
+  is clear in every burst value seen (178, 98, 2) and set in the 6 outside
+  one, except in a single MG record outside a burst (1 of 31,438), written
+  just after its sleep state went back to awake.
+  @75..76 is a u16 in steps of 16 that follows how the strap sits
   (wrist, bicep band, band tension; issue #6), so the asleep-only (96, 7)
   pair seen here is a typical wrist value, not a sleep marker.
   @75 (`HistoricalRecord.lightSetting`) is the light setting the strap has picked, not the tightness itself.
@@ -91,8 +97,8 @@ behind them; in the others, *Remaining* is what is still open.
   *Remaining:* how the number encodes drive and offset, which top bits are
   flags, what makes the strap
   recalibrate, why @75 = 3072 (the stale records after a storage pause)
-  follows only some pauses (13 of 56 here), the meaning of @77..80, and why the @79 marker differs
-  between straps.
+  follows only some pauses (13 of 56 here), the meaning of @77..80, and what changes the @79 marker
+  between bursts, straps and even inside one burst.
 - **The sleep state's low nibble (@81 bits 0..3).** **Settled** in part (issue #7,
   checked on our records): bits 2..3 are a sustained-walking level, bit 0
   follows movement, bit 1 is never set. *Remaining:* what separates walk
@@ -145,13 +151,27 @@ behind them; in the others, *Remaining* is what is still open.
   a known model and firmware.
 - **The SpO2 status codes.** `HistoricalRecord.sleepSpO2` is **settled**:
   bursts of exactly 30 records every 20 minutes, the first 19.6 minutes
-  after the sleep state turns asleep, never while awake (two straps,
-  issue #6). Values outside 70...100 are status codes. *Remaining:* what
+  after the sleep state turns asleep, never in a record the strap calls
+  awake (two straps, issue #6, and one night on an MG). Values outside 70...100 are status codes. *Remaining:* what
   each code means. They look like bit flags that combine (168 = 128 + 32 +
-  8). In our one night with codes (86 bytes in 12 bursts), 64 never appears,
+  8). In our first night with codes (86 bytes in 12 bursts), 64 never appears,
   and every percentage directly next to a 2 is exactly 100 (12 of 12), so 2
   may mean a result above 100 that was capped. 8 appears in a single burst,
-  one with movement and a raised heart rate. *Settled by:* more nights.
+  one with movement and a raised heart rate.
+  A night on an MG (2026-12-30, 116 codes in 18 bursts) fits that in part.
+  Codes with 8 came mostly with movement or a fast-changing heart rate (over
+  the 30 s before, a median spread of 23 bpm against 6 for percentages), but
+  one run of 15 was fairly still. Codes with 16 came mostly with stronger
+  movement, often with no optical amplitude measured (@108/@109 = 128). 32
+  and 128 also came alone at rest, often right before or after good
+  percentages. 4 came alone, five seconds in a row, once. 2 never came, so
+  the idea about 100 is untested there. One 88 between codes can be a
+  percentage or 64 + 16 + 8. *Settled by:* more nights.
+- **Sleep stage 3.** Gosling calls it `up`, but on an MG (2026-12-30) it came
+  twice, for 18 and 14 minutes, while the wearer was in bed and possibly
+  awake for part of it: no steps, and almost no motion in the second one.
+  After each the SpO2 timer started again. *Settled by:* a night with noted
+  times of lying awake and of getting up.
 - **The revision-22 blob.** Marker 0x16 records have golden bytes and a
   pinned head; so are its motion and gravity, which repeat the
   historical record's of the same second (474 of 474).
@@ -268,7 +288,9 @@ behind them; in the others, *Remaining* is what is still open.
   30 s each, which is the rhythm we measured too (19.6 and 20 minutes). It is
   not proven that 61 was the cause. app610's limits: one strap, burst times
   taken from log lines, and a log of only the last part of the bad night.
-  None of our records were taken asleep. What switched the first 1,385 on is
+  None of our records were taken asleep: a whole night on an MG
+  (2026-12-30), with nothing switched on, stored no revision 20 or 21 at all.
+  What switched the first 1,385 on is
   unknown, but one switch is now known: raw save (125) during an ECG session
   stores revision 20 and 21 beside the raw ECG, one each a second (225 of
   each, 2026-12-29). There the filled blocks are the same three, at 50
@@ -334,6 +356,22 @@ behind them; in the others, *Remaining* is what is still open.
   timing is all that points to pairing mode. *Settled by:* pairing mode
   switched on at a noted time on a strap that is worn, without pairing, and the
   history of those minutes.
+- **A link without live heart rate.** Seen once on a 5.0 with firmware
+  50.44.1.0 (2026-12-31): a drop, a link that failed while subscribing, and 38 s
+  after the first drop a link on which every subscription was accepted and
+  history, commands, haptics and events worked. No 0x2A37 value came on it for
+  over an hour, nor a realtime frame after `armRealtimeHR()`, which was answered.
+  Two relaunches of the app got the same link back from iOS, and
+  switching the subscription off and on did not help. A new link did, within
+  a second. `Strap.renewLink()` makes one. *Remaining:* the cause, and whether
+  the two quick drops have to do with it. *Settled by:* the strap's own events
+  and console around the next time it happens.
+- **Heart rate broadcast switched off. Settled** (MG, 50.41.1.0, 2027-01-02). Worn,
+  it accepted the 0x2A37 subscription and sent nothing, with 0 at body offset 101
+  of its hello. After command `0x0E` with `01` the first value came within 0.5 s, on
+  the same link, and on the next link offset 101 was 1 and values came at once.
+  *Remaining:* whether this was also the cause of the silent 5.0 link above. There
+  `armRealtimeHR()` was silent too, so probably not.
 - **Not or hardly tried on a real strap.** The rules below are tested with
   made-up frames, and on a strap only where it says so:
   - the 30-second limit after which a quiet history sync ends (`.stalled`): a
@@ -353,8 +391,13 @@ behind them; in the others, *Remaining* is what is still open.
   - reading without removing (`HistorySync.keepsRecords`): works on one MG when the download runs
     to its end (2026-12-30, six of six, up to everything it had: 16,881 records). An `abort()` in the middle of a burst left the bookmark
     where it was (once); the next complete download put it right. Open: whether the strap takes an older bookmark only
-    after an END, or the `0x14` right behind it undid it; a 5.0, and why another project saw an
-    empty dump after it;
+    after an END, or the `0x14` right behind it undid it; a 5.0. The empty dump another
+    project saw after it may be the burst that names no place (an END of `FF`, MG, 2027-01-02);
+  - `Strap.renewLink()`: whether the link after it is always a new one. Gosling
+    connects once iOS no longer lists the strap as connected; the strap's own
+    disconnected and connected events (0x0c, 0x0b) can prove it. Twice on a Mac (MG,
+    2027-01-02) the hello came again, after 7.5 and 8.1 s; the first time the strap
+    logged 0x0c in the second of the call, the second time we did not look. Open: an iPhone, the background, and a stuck link;
   - Bluetooth switched off and on under a live link. Once on an iPhone with a
     5.0 (2026-12-29, off for 10 minutes, app in the background): linked 1 s after
     it came back, hello 2 s later, and `onDisconnect` came twice. macOS is open.
@@ -369,6 +412,6 @@ behind them; in the others, *Remaining* is what is still open.
 
 ## What the harness will never claim
 
-- It is **a** documented protocol, not **the** protocol. Three straps, two
+- It is **a** documented protocol, not **the** protocol. Three straps, three
   firmware versions, dozens of sessions. The sample is what it is, and
   the docs say so.
